@@ -66,7 +66,7 @@ def run(cmd, **kwargs):
     subprocess.run(cmd, check=True, **kwargs)
 
 
-def publish_dotnet(stage):
+def publish_dotnet(stage, arch='x64'):
     dotnet = shutil.which('dotnet')
     if not dotnet:
         sys.exit('dotnet SDK not found')
@@ -74,17 +74,20 @@ def publish_dotnet(stage):
     # Link map names the repository, the engine submodule and both commits), and no "+<commit>" suffix on the product
     # version Explorer shows. Neither changes the compiled code.
     for project, target in (('AsterLink.App', 'app'), ('AsterLink.Service', 'service')):
-        run([dotnet, 'publish', str(WINDOWS / project), '-c', 'Release', '--self-contained', 'true',
-             '-p:RestoreLockedMode=true', '-p:DebugType=none', '-p:DebugSymbols=false', '-p:EnableSourceLink=false',
+        # The committed lock files describe win-x64. Another architecture restores its own runtime pack, so it cannot
+        # use locked mode (every version is still pinned in the project files).
+        arch_args = [] if arch == 'x64' else ['-r', 'win-' + arch, '-p:PlatformTarget=' + arch.upper()]
+        locked = ['-p:RestoreLockedMode=true'] if arch == 'x64' else []
+        run([dotnet, 'publish', str(WINDOWS / project), '-c', 'Release', '--self-contained', 'true'] + arch_args + locked + [ '-p:DebugType=none', '-p:DebugSymbols=false', '-p:EnableSourceLink=false',
              '-p:IncludeSourceRevisionInInformationalVersion=false', '-o', str(stage / target)])
 
 
-def build_core(stage, ver):
+def build_core(stage, ver, arch='x64'):
     import prepare_mihomo
     prepare_mihomo.prepare()
     target = stage / 'core'
     target.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, GOOS='windows', GOARCH='amd64', GOAMD64='v1', CGO_ENABLED='0')
+    env = dict(os.environ, GOOS='windows', GOARCH='amd64', GOAMD64='v1', CGO_ENABLED='0') if arch == 'x64' else dict(os.environ, GOOS='windows', GOARCH='arm64', CGO_ENABLED='0')
     # The Core reports this version in hello; the service refuses a Core that differs from the manifest. Every Windows
     # stage is a release build: no debug symbols, no VCS stamp and no engine revision (handoff_app_standardization.md 8.2).
     run(['go', 'build', '-trimpath', '-buildvcs=false', '-ldflags', '-s -w -X main.version=' + ver,
@@ -130,6 +133,7 @@ def main():
     parser.add_argument('--no-dotnet', action='store_true', help='keep an existing app/ and service/')
     parser.add_argument('--no-core', action='store_true', help='keep an existing core/')
     parser.add_argument('--sign', choices=windows_release.SIGN_MODES, default='none')
+    parser.add_argument('--arch', choices=['x64', 'arm64'], default='x64', help='target CPU (arm64 = Windows on ARM, cross-built)')
     parser.add_argument('--installer', action='store_true')
     parser.add_argument('--release-dir', help='collect the distributable files here (needs --installer)')
     parser.add_argument('--skip-source-archives', action='store_true', help='faster local iteration; never for a published release')
@@ -145,9 +149,9 @@ def main():
         shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir(parents=True, exist_ok=True)
     if not args.no_dotnet:
-        publish_dotnet(stage)
+        publish_dotnet(stage, args.arch)
     if not args.no_core:
-        build_core(stage, ver)
+        build_core(stage, ver, args.arch)
     write_build_config(stage)
     # Sign first, hash second: the manifest must describe the files exactly as they will be installed.
     windows_release.sign(windows_release.own_binaries(stage), args.sign)
@@ -165,11 +169,11 @@ def release(args, stage, ver):
     for folder in (out, private):
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)
-    setup = windows_release.build_installer(stage, out, ver, args.sign)
+    setup = windows_release.build_installer(stage, out, ver, args.sign, args.arch)
     commit, dirty = windows_release.source_state()
     shutil.copy2(stage / 'manifest.json', private / 'manifest.json')
-    missing, modules = windows_release.write_notices(private)
-    inventory = windows_release.dependency_inventory(stage, ver, commit)
+    missing, modules = windows_release.write_notices(private, args.arch)
+    inventory = windows_release.dependency_inventory(stage, ver, commit, args.arch)
     (private / 'dependencies.cdx.json').write_text(json.dumps(inventory, indent=2) + '\n')
     archives = []
     mihomo_commit = 'not archived (--skip-source-archives)'
@@ -190,7 +194,7 @@ def release(args, stage, ver):
     }
     (private / 'release-info.json').write_text(json.dumps(info, indent=2) + '\n')
     # The console entry sheet (handoff_download.md D17): /download reads the backend, not .env.
-    download_entry.write(private, [{'platform': 'windows', 'arch': 'x64', 'format': 'exe', 'app_version': ver,
+    download_entry.write(private, [{'platform': 'windows', 'arch': args.arch, 'format': 'exe', 'app_version': ver,
                                     'file': setup.name, 'sha256': windows_release.sha256(setup), 'size_bytes': setup.stat().st_size}])
     release_scrub.write_private_note(private)
     for folder in (out, private):

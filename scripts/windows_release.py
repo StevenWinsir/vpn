@@ -95,9 +95,9 @@ def short_path(path):
     return text
 
 
-def build_installer(stage, out, version, sign_mode):
+def build_installer(stage, out, version, sign_mode, arch='x64'):
     out.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, ASTERLINK_VERSION=version, ASTERLINK_STAGE=str(stage), ASTERLINK_OUTPUT=str(out))
+    env = dict(os.environ, ASTERLINK_VERSION=version, ASTERLINK_STAGE=str(stage), ASTERLINK_OUTPUT=str(out), ASTERLINK_ARCH=arch)
     cmd = [find_iscc(), '/Qp']
     if sign_mode != 'none':
         # ISCC splits its own /S argument and cannot take paths with spaces or quotes, so the sign tool is a small .cmd
@@ -114,7 +114,7 @@ def build_installer(stage, out, version, sign_mode):
     finally:
         if sign_mode != 'none':
             shutil.rmtree(wrapper_dir, ignore_errors=True)
-    setup = out / ('AsterLink-Setup-x64-%s.exe' % version)
+    setup = out / ('AsterLink-Setup-%s-%s.exe' % (arch, version))
     if not setup.is_file():
         sys.exit('ISCC finished but %s does not exist' % setup)
     return setup
@@ -122,8 +122,8 @@ def build_installer(stage, out, version, sign_mode):
 
 # ---- inventory, notices, source ----------------------------------------------------------------
 
-def go_modules():
-    env = dict(os.environ, GOOS='windows', GOARCH='amd64', GOAMD64='v1', CGO_ENABLED='0')
+def go_modules(arch='x64'):
+    env = dict(os.environ, GOOS='windows', GOARCH='amd64', GOAMD64='v1', CGO_ENABLED='0') if arch == 'x64' else dict(os.environ, GOOS='windows', GOARCH='arm64', CGO_ENABLED='0')
     text = capture(['go', 'list', '-deps', '-f', '{{if .Module}}{{.Module.Path}}\t{{.Module.Version}}{{end}}', './cmd/asterlink-core'], cwd=CORE, env=env)
     modules = {}
     for line in text.splitlines():
@@ -133,12 +133,12 @@ def go_modules():
     return modules
 
 
-def dependency_inventory(stage, version, commit):
+def dependency_inventory(stage, version, commit, arch='x64'):
     """A CycloneDX-shaped list of what is inside the package. NuGet has no third-party packages (project references only);
     the .NET runtime is listed from the published runtimeconfig."""
     lock = json.loads((WINDOWS / 'toolchain.lock.json').read_text())
     components = []
-    for path, ver in sorted(go_modules().items()):
+    for path, ver in sorted(go_modules(arch).items()):
         if path.startswith('github.com/StevenWinsir') or path == 'asterlink/core':
             continue
         components.append({'type': 'library', 'name': path, 'version': ver or 'local', 'purl': 'pkg:golang/%s@%s' % (path, ver) if ver else None, 'scope': 'required', 'origin': 'asterlink-core.exe'})
@@ -146,20 +146,20 @@ def dependency_inventory(stage, version, commit):
     for config in sorted((stage / 'app').glob('*.runtimeconfig.json')):
         runtime = json.loads(config.read_text()).get('runtimeOptions', {}).get('includedFrameworks', [])
     components.append({'type': 'framework', 'name': '.NET runtime (self-contained)', 'version': lock['dotnet']['runtime'], 'origin': 'app/, service/', 'frameworks': runtime})
-    components.append({'type': 'library', 'name': 'Wintun', 'version': lock['wintun']['version'], 'hashes': [{'alg': 'SHA-256', 'content': lock['wintun']['amd64_dll_sha256']}], 'origin': 'embedded in asterlink-core.exe by sing-tun'})
+    components.append({'type': 'library', 'name': 'Wintun', 'version': lock['wintun']['version'], 'hashes': [{'alg': 'SHA-256', 'content': lock['wintun']['amd64_dll_sha256']}] if arch == 'x64' else None, 'origin': 'embedded in asterlink-core.exe by sing-tun'})
     components.append({'type': 'application', 'name': 'Mihomo (Clash.Meta fork)', 'version': lock['mihomo']['commit'], 'origin': 'embedded in asterlink-core.exe', 'license': 'GPL-3.0'})
     components.append({'type': 'application', 'name': 'Inno Setup', 'version': os.environ.get('ASTERLINK_INNO_VERSION', 'see toolchain.lock.json'), 'origin': 'build tool, not shipped; the installer carries its runtime stub'})
     return {
         'bomFormat': 'CycloneDX', 'specVersion': '1.5', 'version': 1,
-        'metadata': {'component': {'type': 'application', 'name': 'AsterLink for Windows x64', 'version': version}, 'properties': [{'name': 'source_commit', 'value': commit}]},
+        'metadata': {'component': {'type': 'application', 'name': 'AsterLink for Windows ' + arch, 'version': version}, 'properties': [{'name': 'source_commit', 'value': commit}]},
         'components': [{k: v for k, v in c.items() if v is not None} for c in components],
     }
 
 
-def write_notices(out):
+def write_notices(out, arch='x64'):
     sys.path.insert(0, str(ROOT / 'scripts'))
     import collect_licenses
-    text, missing, count = collect_licenses.collect('windows', 'amd64')
+    text, missing, count = collect_licenses.collect('windows', 'amd64' if arch == 'x64' else 'arm64')
     text += ('\n' + '=' * 78 + '\nWintun\n' + '=' * 78 +
              '\nWintun is embedded unmodified in asterlink-core.exe (via github.com/metacubex/sing-tun). Copyright (C) 2018-2021 WireGuard LLC.\n'
              'Prebuilt signed binaries are distributed under the "Prebuilt Binaries License" published at https://www.wintun.net/ ; its terms on\n'

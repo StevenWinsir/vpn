@@ -19,6 +19,10 @@
 #define AppVersion GetEnv("ASTERLINK_VERSION")
 #define StageDir GetEnv("ASTERLINK_STAGE")
 #define OutputDir GetEnv("ASTERLINK_OUTPUT")
+#define Arch GetEnv("ASTERLINK_ARCH")
+#if Arch == ""
+  #define Arch "x64"
+#endif
 #if AppVersion == ""
   #error ASTERLINK_VERSION is not set
 #endif
@@ -40,11 +44,16 @@ DisableReadyPage=no
 ; The service insists on %ProgramFiles%\AsterLink, so the folder is not a user choice.
 UsePreviousAppDir=no
 PrivilegesRequired=admin
+#if Arch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#else
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
+#endif
 MinVersion=10.0.19041
 OutputDir={#OutputDir}
-OutputBaseFilename=AsterLink-Setup-x64-{#AppVersion}
+OutputBaseFilename=AsterLink-Setup-{#Arch}-{#AppVersion}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
