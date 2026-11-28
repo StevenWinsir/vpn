@@ -73,6 +73,13 @@ def publish_dotnet(stage, arch='x64'):
     # Release publish without version-control information (handoff_app_standardization.md 8.2): no PDBs (their Source
     # Link map names the repository, the engine submodule and both commits), and no "+<commit>" suffix on the product
     # version Explorer shows. Neither changes the compiled code.
+    # Another architecture must not reuse objects an earlier build left in bin/ and obj/ (a referenced assembly
+    # built for the wrong processor is error CS8012).
+    if arch != 'x64':
+        for folder in WINDOWS.glob('*/obj'):
+            shutil.rmtree(folder, ignore_errors=True)
+        for folder in WINDOWS.glob('*/bin'):
+            shutil.rmtree(folder, ignore_errors=True)
     for project, target in (('AsterLink.App', 'app'), ('AsterLink.Service', 'service')):
         # The committed lock files describe win-x64. Another architecture restores its own runtime pack, so it cannot
         # use locked mode (every version is still pinned in the project files).
