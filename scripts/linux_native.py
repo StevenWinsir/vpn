@@ -31,6 +31,7 @@ def go_env(arch, **extra):
 
 def go_build(name, arch, target: Path, ldflags='', optimized=True):
     """`go build` of native/core/cmd/<name> for linux/<arch>. Returns the CompletedProcess."""
+    target = Path(target).resolve()  # go build runs in native/core; a relative -o would land there
     target.parent.mkdir(parents=True, exist_ok=True)
     flags = ldflags
     if optimized:

@@ -108,7 +108,8 @@ def main():
     if not release and values['APP_ENV'] != 'development':
         raise SystemExit('Debug and --internal builds require APP_ENV=development')
 
-    out = args.out or ROOT / 'artifacts' / 'native-linux' / args.run_id
+    # go build runs inside native/core, so a relative --out must be anchored to the caller's directory first.
+    out = (args.out or ROOT / 'artifacts' / 'native-linux' / args.run_id).resolve()
     if out.exists():
         raise SystemExit('Output exists; use a new --run-id to preserve evidence: %s' % out)
     out.mkdir(parents=True)

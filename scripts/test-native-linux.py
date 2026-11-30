@@ -241,6 +241,19 @@ def echo_once(bind):
         return {'ok': False, 'error': 'no verdict: %r' % out[-200:]}
 
 
+def hand_back(out: Path):
+    """The probe runs under sudo: drop the node's throw-away secrets and give the evidence back to the invoking user,
+    so that the artifact upload (which runs as that user) can read every file."""
+    for secret in (out / 'node-ready.json', ):
+        secret.unlink(missing_ok=True)
+    shutil.rmtree(out / 'tools', ignore_errors=True)
+    uid, gid = os.environ.get('SUDO_UID'), os.environ.get('SUDO_GID')
+    if not uid or not gid:
+        return
+    for path in [out, *out.rglob('*')]:
+        os.chown(path, int(uid), int(gid), follow_symlinks=False)
+
+
 def run_probe(args):
     if not sys.platform.startswith('linux'):
         record('probe.prerequisites', False, 'Linux only (CI runners)', status='BLOCKED')
@@ -352,6 +365,7 @@ def run_probe(args):
             process.kill()
         topology_down()
         (out / 'probe-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
+        hand_back(out)
         record('probe.cleanup', not any(ns in sh('ip', 'netns', 'list', check=False).stdout for ns in (NS_OUTER, NS_HOST)),
                'throw-away namespaces removed; the runner namespace was never changed')
 
@@ -366,7 +380,10 @@ def main():
     for suite in args.suite:
         {'foundation': run_foundation, 'core': lambda: run_core(args), 'probe': lambda: run_probe(args)}[suite]()
     if args.report:
-        Path(args.report).write_text(json.dumps(results, indent=2) + '\n')
+        report = Path(args.report)
+        report.write_text(json.dumps(results, indent=2) + '\n')
+        if os.environ.get('SUDO_UID') and os.environ.get('SUDO_GID'):
+            os.chown(report, int(os.environ['SUDO_UID']), int(os.environ['SUDO_GID']))
     statuses = {r['status'] for r in results}
     code = EXIT_FAIL if 'FAIL' in statuses else EXIT_BLOCKED if 'BLOCKED' in statuses else EXIT_PASS
     print('\n%s: %d case(s)' % ({EXIT_PASS: 'PASS', EXIT_FAIL: 'FAIL', EXIT_BLOCKED: 'BLOCKED'}[code], len(results)))
