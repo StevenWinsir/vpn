@@ -18,6 +18,9 @@ ELF_MACHINE = {'amd64': 0x3E, 'arm64': 0xB7}
 # Product binaries go to public/; test tools to tools/ and never into a package (handoff_linux.md 9.3).
 PRODUCT = ('asterlink-core',)
 TOOLS = ('asterlink-tuntest', 'asterlink-linuxprobe', 'asterlink-testnode', 'asterlink-trafficsink')
+# Build tags per binary. Products carry none. The probe also compiles the gVisor stack, which the product does not
+# include, so that round 1 can measure the gvisor/mixed variants for the round-2 stack choice (docs/linux-tun-probe.md).
+TAGS = {'asterlink-linuxprobe': 'with_gvisor'}
 
 
 def go_env(arch, **extra):
@@ -37,6 +40,8 @@ def go_build(name, arch, target: Path, ldflags='', optimized=True):
     if optimized:
         flags = ('-s -w ' + flags).strip()
     command = ['go', 'build', '-trimpath', '-buildvcs=false']
+    if TAGS.get(name):
+        command += ['-tags', TAGS[name]]
     if flags:
         command += ['-ldflags', flags]
     command += ['-o', str(target), './cmd/' + name]

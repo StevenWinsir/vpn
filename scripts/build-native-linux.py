@@ -65,7 +65,7 @@ def build(out: Path, arches, app_version, optimized, tools=True):
                     problems.append('%s/%s: not an ELF for %s' % (arch, name, arch))
                 if not facts.get('static'):
                     problems.append('%s/%s: not static (it would depend on the C library)' % (arch, name))
-                if settings.get('CGO_ENABLED') != '0' or settings.get('-tags'):
+                if settings.get('CGO_ENABLED') != '0' or settings.get('-tags', '') != linux_native.TAGS.get(name, ''):
                     problems.append('%s/%s: CGO_ENABLED=%s tags=%r' % (arch, name, settings.get('CGO_ENABLED'), settings.get('-tags')))
                 if optimized and not facts.get('stripped'):
                     problems.append('%s/%s: optimized build still has symbols' % (arch, name))

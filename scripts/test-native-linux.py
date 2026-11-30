@@ -164,6 +164,7 @@ def run_core(args):
 NS_OUTER, NS_HOST = 'alp-outer', 'alp-host'
 OUTER_IP, HOST_IP, LAN_DNS, LAN_ANSWER, REMOTE_IP = '10.200.0.1', '10.200.0.2', '10.200.0.53', '10.200.0.99', '203.0.113.7'
 SINK_PORT, ECHO_PORT = 18088, 18022
+MIN_UP_SECONDS = 10  # each tunnel stays up at least this long while the established session keeps echoing
 VARIANTS = ('system', 'gvisor', 'mixed', 'system-strict', 'gvisor-strict', 'system-redirect')
 NETSIM = ROOT / 'scripts' / 'linux' / 'netsim.py'
 
@@ -222,6 +223,9 @@ def topology_up():
         sh('ip', *args, ns=NS_HOST)
     Path('/etc/netns/' + NS_HOST).mkdir(parents=True, exist_ok=True)
     Path('/etc/netns/%s/resolv.conf' % NS_HOST).write_text('nameserver %s\n' % LAN_DNS)
+    # IPv6 duplicate address detection on the new veth ends a second or two later; the first variant's 'before'
+    # snapshot must not catch a tentative link-local address, or its settling shows up as a TUN leftover.
+    wait_for(lambda: all('tentative' not in sh('ip', '-6', 'addr', 'show', ns=ns, check=False).stdout for ns in (NS_OUTER, NS_HOST)), 15)
 
 
 def wait_for(predicate, seconds):
@@ -321,8 +325,10 @@ def run_probe(args):
                           env=dict(os.environ, ASTERLINK_PROBE_SINK_TOKEN=token), log=open(out / ('%s.probe.log' % variant), 'w'))
             inbound = {}
             if wait_for(lambda: (folder / 'ready').exists() or probe.poll() is not None, 120) and (folder / 'ready').exists():
+                up_since = time.time()
                 inbound['remote_new_connection'] = echo_once(REMOTE_IP)
                 inbound['onlink_new_connection'] = echo_once(OUTER_IP)
+                time.sleep(max(0.0, MIN_UP_SECONDS - (time.time() - up_since)))  # the SSH-like session keeps pinging
                 (folder / 'release').write_text('')
             try:
                 probe.wait(timeout=180)
@@ -345,14 +351,14 @@ def run_probe(args):
                 'dns_lan_resolver_direct': checks.get('dns_lan_resolver_direct'), 'dns_public_resolver_direct': checks.get('dns_public_resolver_direct'),
                 'router_dns_queries_during_run': router_queries,
                 'node_download_bytes': (node_after.get('download', 0) - node_before.get('download', 0)) if node_after and node_before else None,
-                'established_inbound_session': established, 'inbound': inbound,
+                'established_inbound_session': established, 'inbound': inbound, 'min_up_seconds': MIN_UP_SECONDS,
                 'leftovers_after_stop': sorted(report.get('leftovers_after_stop', {}).keys()),
                 'changed_while_up': sorted(report.get('changes_while_up', {}).keys()),
             }
             summary['variants'][variant] = entry
             ok_forward = bool(entry['forward'] and entry['forward'].get('ok'))
             forwarded += ok_forward
-            record('probe.%s' % variant, probe.returncode == 0 and bool(report),
+            record('probe.%s' % variant, probe.returncode == 0 and bool(report) and not entry['start_error'],
                    'device=%s forward=%s system_dns=%s lan_dns=%s ssh_like=%s remote_new=%s leftovers=%s%s' % (
                        entry['device'], (entry['forward'] or {}).get('observed', 'n/a'),
                        (entry['dns_system_resolver'] or {}).get('observed', 'n/a'), (entry['dns_lan_resolver_direct'] or {}).get('observed', 'n/a'),

@@ -159,9 +159,12 @@ func main() {
 		r.StartError = err.Error()
 	} else if name, err := waitDevice(beforeLinks, 15*time.Second); err != nil {
 		r.StartError = err.Error()
+	} else if time.Sleep(time.Second); !present(name) {
+		// sing-tun creates the device before it starts the stack; a stack that cannot start (for
+		// example gVisor missing from the build) closes it again and only logs the error.
+		r.StartError = "the TUN device " + name + " came up and vanished: the stack did not start (see the probe log)"
 	} else {
-		r.Device = name
-		time.Sleep(time.Second) // let sing-tun finish rules and routes
+		r.Device = name // the second above also let sing-tun finish rules and routes
 		r.Snapshots["while_up"] = snapshot()
 		r.WhileUp = diff(r.Snapshots["before"], r.Snapshots["while_up"])
 		measure(r, *sinkPort, token, *downloadBytes, *lanDNS)
@@ -298,6 +301,11 @@ func waitDevice(before map[string]bool, limit time.Duration) (string, error) {
 		time.Sleep(250 * time.Millisecond)
 	}
 	return "", errors.New("no new TUN device came up")
+}
+
+func present(name string) bool {
+	i, err := net.InterfaceByName(name)
+	return err == nil && i.Flags&net.FlagUp != 0
 }
 
 func waitGone(name string, limit time.Duration) {
