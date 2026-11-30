@@ -1,0 +1,558 @@
+# AsterLink Linux 客户端开发交接计划
+
+> 编制日期：2026-11-30。状态：**规划完成，Linux 实现尚未开始**。
+> 勘察基线：main `13de702`（SEO 第 4 轮合并后）；当前检出为 `release/macos-1.0.0`，第 1 轮必须从最新 main 开分支，不得带入该发布分支上未提交的改动。
+> 本轮只新增本文件：不改业务代码、不部署、不连接远端数据库、不提交 Git。
+> 文中“须实测”的条目是尚未在 Linux 上验证的技术判断，由对应轮次用证据确认或推翻，不得当作已知事实引用。
+> 2026-11-30 用户确认：第 4 节 D1–D11 全部按推荐执行；**用户没有任何 Linux 真机或 VPS**，按第 0 节的规则开发。
+
+## 0. 无真机约束（2026-11-30 用户确认，优先于下文所有“实机”表述）
+
+1. **不因真机测试停下。** 凡是标注“实机”的验收项，开发轮次照常写完代码，并用第 11.1 节的 CI 替代测试取得能取得的证据，然后继续下一轮。不等待用户提供机器，也不把它当作合并或进入下一轮的前提。
+2. **如实记录。** 真机项在记录中一律写 `BLOCKED（无实机）`，同时写明替代测试是什么、覆盖了什么、没覆盖什么。不得因为替代测试通过就把真机项写成 PASS。
+3. **CI 替代测试是硬要求。** 替代测试本身失败属于代码问题，必须在本轮修好，不能用“没有真机”作为理由跳过。
+4. **补测清单。** 全部真机项汇总在第 13 节；以后用户有了 Linux 机器（或云主机），按清单一次性补测。补测发现的问题另开修复 PR。
+5. 第 1.5 节和第 12 节原有的“由用户决定是否继续”的闸门已改写为：在记录和 PR 描述中醒目标出风险及可选方案，**继续开发**，由用户在补测或发布前决定。
+
+---
+
+## 1. 结论：值得做，但前提是只写一套代码
+
+### 1.1 现状盘点（决定成本的事实）
+
+| 层 | 现状 | 对 Linux 的意义 |
+| --- | --- | --- |
+| 后端 `/api/v1/client` | 登录平台白名单已含 `linux`（`backend/internal/api/native.go`） | 后端不用改，也不用迁移数据库 |
+| 下载后台 | 目录已含 `linux`：架构 x64/arm64，格式 appimage/deb/rpm/tar.gz（`downloads.go`，网站 `download-catalog.ts` 同步） | 后台不用改，只需上传文件 |
+| 网站 | `/download` 的 Linux 卡片显示“即将推出”；首页按 D14 不放 Linux；登录记录已能显示 Linux | 只改文案和指南，不改结构 |
+| 共享 Go Core（`native/core`） | 登录、目录、选线、在线租约、计量 Meter、尾账、授权门禁、中文错误文案（messages.go）四个平台共用 | **约九成业务逻辑直接复用** |
+| Core 的 Linux 网络层 | 缺失：`network_other.go` 只是供 CI 单测的空桩（不绑定出站网卡）；`platform_unix.go` 的 `platformSupported` 只认 darwin；`sysdns.go` 是 macOS 的 networksetup 实现 | **主要的新工作量** |
+| 进程模型 | macOS 是 Helper（launchd）拉起 Core，经 stdio 帧通信；Windows 是 Service（SCM）拉起 Core，经匿名管道通信 | Linux 需要自己的特权宿主（systemd） |
+| 桌面 UI 逻辑 | Windows 的 `apps/windows/AsterLink.Shared` 是纯 `net10.0`，包含 SessionController（525 行）、Presentation、CoreClient、IPC 帧、快照模型，并通过 `ICoreTransport`、`ICredentialStore`、`ILoginPreferences`、`IDeviceIdentity` 抽象平台 | Linux GUI 可以直接引用，只需补四个平台实现和视图 |
+
+### 1.2 价值
+
+1. **服务器是最大的增量场景。** 国内云主机拉取海外依赖（GitHub、容器镜像、语言包仓库）、访问海外 API、跨境业务都要稳定的出口；“住宅原生 IP + 专线”对服务器用户很有吸引力。服务器跑的是流量，而套餐按流量计费，单个用户的用量往往高于手机和桌面。
+2. **Linux 桌面用户多为开发者**，正好是服务器场景的同一批人：同一个账号，桌面和服务器各占一个设备名额。
+3. **没有替代方案。** 节点参数不下发给用户，用户无法用通用 Clash 自己接入。不做 Linux 客户端，这部分用户只能放弃购买。
+4. 网站已经预留 Linux 下载位，后台无需改动，上线路径最短。
+
+### 1.3 成本与风险
+
+- 成本集中在 Core 的 Linux 网络层（TUN、路由、DNS、防火墙兼容）和一个新的守护进程；UI 逻辑、计费、协议都复用。
+- 真正的难点不在“发行版多”，而在**服务器网络环境多样**：入站 SSH 不能被隧道断掉，ufw、firewalld、Docker 和云主机元数据服务要能共存。这些都写进第 2 轮，用 CI 中的网络命名空间拓扑模拟验收（第 11.1 节），真机补测留到以后。
+- 维护成本：Core 的变化会自动带到 Linux；Linux 专属代码估计为 Go 的平台层、守护进程和命令行，加上一套 Avalonia 视图。
+
+### 1.4 怎样避免逐个发行版、逐个形态开发
+
+| 维度 | 做法 | 结果 |
+| --- | --- | --- |
+| 发行版差异 | 所有 Go 二进制 `CGO_ENABLED=0` 静态编译，不依赖 glibc 版本 | 同一个二进制可在 Ubuntu、Debian、RHEL 系、Fedora、openSUSE、Arch 和国产 Debian 系上运行 |
+| 包格式差异 | 用 **一份** 打包描述（nfpm，一个 Go 工具）同时生成 deb 和 rpm；tar.gz 附带安装和卸载脚本 | 不写 debian/ 目录，也不写 .spec 文件 |
+| 系统差异 | 只依赖 systemd（主流发行版都有）；DNS 按 3 种机制自动识别，防火墙按 4 种机制自动识别 | 差异收敛在 Core 的一个平台文件里 |
+| 服务器和桌面 | **一个守护进程 + 两个前端**：服务器只用命令行，桌面再加一个 GUI；两者调用同一个守护进程和同一个接口 | 业务只实现一次，GUI 是可选的薄层 |
+| GUI 跨桌面环境 | Avalonia（经 X11 或 XWayland 运行，托盘走 freedesktop StatusNotifierItem 标准） | GNOME、KDE、Xfce、deepin 共用一套视图 |
+
+### 1.5 结论与阶段闸门
+
+**建议开发，共 8 轮。** 前 5 轮交付**服务器和命令行版**（桌面上也能用命令行）。到那时已经可以发布，覆盖价值最高的服务器场景。第 6、7 轮做桌面 GUI，第 8 轮接入网站并完成发布。
+
+如果只想最小投入，**第 5 轮合并后可以停在“仅命令行版”**，GUI 留到以后再做，前 5 轮的工作不会浪费。反过来，如果第 2 轮在 CI 模拟中发现服务器的入站保护或防火墙兼容无法可靠实现，第 2 轮的记录和 PR 必须醒目写明风险和可选方案，然后继续开发（第 0 节），由用户在发布前决定。
+
+---
+
+## 2. 总体架构
+
+### 2.1 进程与信任关系
+
+自上而下共三层，每层一个产品进程：
+
+1. **前端（普通用户权限）**：`asterlink`（Go 命令行）和 `AsterLink` 桌面 GUI（Avalonia，可选安装）。两者都只是遥控器，不保存令牌，不解析节点，不计量。
+2. **本机控制通道**：`/run/asterlink/control.sock`（Unix 域套接字）。帧格式和现有 Core IPC 完全相同：4 字节大端长度加严格 JSON，命令表也相同。
+3. **`asterlinkd`（root，由 systemd 管理，能力受限）**：在**同一进程内**嵌入 Managed Core（managed、meter、engine，内含 Mihomo）。它是会话、配置、计量、租约和 TUN 的唯一所有者。
+
+### 2.2 为什么守护进程在进程内嵌 Core，而不是像 macOS、Windows 那样拉起 Core 子进程
+
+- macOS 和 Windows 拆成“特权宿主 + Core 子进程”，是因为宿主要用平台语言（Swift、C#）实现签名和 ACL 校验，而 Core 是 Go 写的。Linux 的宿主本身就是 Go，没有拆分的必要。
+- 移动端绑定（`native/core/mobile`）已经证明了进程内调用模式：同一个 `ipc.HandleOne` 解码器、同一套严格校验、命令串行执行，不会出现两套解码规则不一致的问题。
+- 崩溃隔离交给 systemd：异常退出后自动重启，并在停止后执行网络恢复（见 6.1）。崩溃后会话丢失、需要重新登录，这与 Windows 子进程崩溃时的行为（`worker_exited`）一致。
+- 好处：少一个进程和一层转发；`read_snapshot` 可以绕开正在执行的 90 秒连接命令直接读快照（Manager 已声明并发安全）；产物只有一个守护进程二进制。
+
+### 2.3 前端技术选型
+
+| 方案 | 复用 | 跨发行版 | 结论 |
+| --- | --- | --- | --- |
+| **Avalonia（C#，.NET 10 自包含）** | 直接引用 Windows 的 `AsterLink.Shared`；XAML 与 WPF 写法接近，四个视图可以对照移植；文案和错误分类与 Windows 一致 | 自包含发布，只依赖 libX11、fontconfig 等桌面必有的库 | **采用** |
+| Go + Fyne | 只复用 Go 代码，UI 逻辑要重写一遍 | 需要 CGO 和 OpenGL，glibc 版本敏感 | 不采用 |
+| Tauri / Wails（WebKitGTK） | 可复用网站 React 组件 | webkit2gtk 4.0 和 4.1 在各发行版分布不一（RHEL 8 等较旧发行版只有 4.0），需要分发行版构建 | 不采用 |
+| Electron | 可复用网站 | 包体约 150 MB，内存占用高 | 不采用 |
+| 守护进程提供本地网页、用浏览器打开 | 无需 GUI 框架 | 本地网页有 CSRF 和 DNS 重绑定面，密码要经过浏览器，也没有托盘 | 不采用 |
+| GTK4 / Qt 原生 | 无复用 | 依赖库版本分裂；Qt 还有许可与包体问题 | 不采用 |
+
+命令行用 Go 写：它和守护进程在同一个 module，复用 IPC 帧、快照模型和 Core 的中文文案；体积小、静态链接，服务器上不需要 .NET。
+
+### 2.4 源码布局规划
+
+- `native/core/internal/network/network_linux.go`、`engine/platform_linux.go`、`engine/sysdns_linux.go` 等 Linux 平台文件（第 2 轮）。
+- `native/core/internal/linuxd/`：守护进程的纯策略（对端判定、命令策略、所有权、版本门、无人值守状态）与套接字服务（第 3 轮）。
+- `native/core/cmd/asterlinkd/`：守护进程入口；`native/core/cmd/asterlink/`：命令行入口（第 3、4 轮）。
+- `apps/linux/`：`.env.example`（键与 macOS、Windows 完全相同）、`toolchain.lock.json`、`AsterLink.Linux.App`（Avalonia）、`AsterLink.Linux.Tests`、`packaging/`（nfpm 描述、systemd 单元、polkit 策略、NetworkManager 片段、desktop 文件、tar.gz 安装和卸载脚本）。
+- `scripts/build-native-linux.py`、`scripts/package-native-linux.py`、`scripts/test-native-linux.py`（套件：unit、tun、daemon、cli、billing、package、gui、release）。
+- `.github/workflows/linux.yml`；文档 `docs/linux-*.md`。
+
+---
+
+## 3. 支持范围
+
+| 项 | 一级（CI 验收；真机补测见第 13 节） | 二级（尽力而为，只用 tar.gz 或 deb 冒烟） | 不支持（安装时或预检时明确拒绝） |
+| --- | --- | --- | --- |
+| 架构 | x86_64（GOAMD64=v1）、aarch64 | — | 32 位、armv7、龙芯、申威（以后按需求再评估） |
+| 发行版 | Ubuntu 22.04 / 24.04，Debian 12 / 13，Rocky / Alma 8、9，Fedora 当前版本 | openSUSE Leap、Arch、Linux Mint、deepin / UOS / openKylin（Debian 系） | CentOS 7 及其他内核低于 4.18 的系统，Alpine 和非 systemd 系统，WSL，容器内运行 |
+| 内核与系统 | 内核 ≥ 4.18，systemd ≥ 239，提供 `/dev/net/tun` | — | — |
+| 桌面（只针对 GUI） | GNOME 42 以上（Ubuntu 自带 AppIndicator 扩展），KDE Plasma 5.27 / 6 | Xfce、Cinnamon、deepin、UKUI | 无托盘时退化为普通窗口（见 8.3） |
+| 显示协议 | X11；Wayland 经 XWayland | — | 纯 Wayland 且没有 XWayland |
+
+最低版本以第 1 轮实测为准，写入 `apps/linux/toolchain.lock.json` 和下载页的系统要求。
+
+---
+
+## 4. 决策（2026-11-30 用户已确认：全部按推荐执行）
+
+- **D1 交付顺序**：先服务器和命令行版（第 1–5 轮，可单独发布），再做 GUI（第 6–7 轮），最后第 8 轮接入网站。（推荐）
+- **D2 数据通道**：Linux 只提供全设备 TUN，与其他平台一致；**不提供**本地 HTTP/SOCKS 代理端口模式。服务器上的本地端口常被转发或共享出去，而且会多出第二条数据通道，计费与门禁就要验证两遍。（推荐）
+- **D3 无人值守（服务器必需）**：原生会话的绝对时长是 `SESSION_HOURS`（默认 12 小时，最大 168 小时）。如果不保存密码，服务器每 12 小时就会断线，需要人工重新登录。推荐**显式开启**的“记住凭据”：密码存在 root 0600 的私有目录里，系统支持时用 systemd-creds 加密。开启后会话到期会自动重新登录一次（与 Windows 的“一次静默重登”规则相同，密码被拒后不重试），也可以另外开启“开机自动连接上次线路”。两项默认都关闭。到期重登会导致数秒断流，在文档中写明。
+- **D4 本机授权**：root 永远可以操作；非 root 用户中，本地活动桌面会话经 polkit 允许（不弹密码），通过 SSH 的非 root 用户需要属于 `asterlink` 组。没有 polkit 时只认 root 和 `asterlink` 组。（推荐）
+- **D5 会话所有权**：GUI 发起的登录属于“随 GUI 持有”：GUI 退出、桌面注销或 GUI 连接断开时结算并退出，与 macOS、Windows 一致。命令行发起的登录属于“常驻”：只有显式 `logout`、守护进程停止或关机时才结束。同一时间只有一个会话，属于发起登录的 uid；其他非 root 用户看到 `owner_busy`。（推荐）
+- **D6 一个安装包同时包含命令行和 GUI**：GUI 的依赖写成弱依赖（deb 的 Recommends，rpm 的 Recommends）。服务器可以用“不装推荐依赖”的方式安装，不会被拉入 X11 库。原因：下载后台按（平台, 架构, 格式）唯一，没有“服务器版”和“桌面版”的区分；拆成两个包就要改后台和网站。tar.gz 用同一份内容。（推荐）
+- **D7 不提供 AppImage**：守护进程必须以 systemd 系统服务的形式安装，AppImage 的“免安装”在这里不成立。下载后台保留该格式，只是不上传。（推荐）
+- **D8 签名**：rpm 用 GPG 签名，并在网站公布公钥；deb 不签名（直接下载的 deb 签名几乎没人校验）；所有文件在下载后台填写 SHA-256。apt、yum 软件源以后再做。（推荐）
+- **D9 命令行语言**：只提供中文，所有错误文案取自 Core 的 messages.go；另提供 `--json` 机器可读输出（只含稳定错误码，不含文案）。（推荐）
+- **D10 rpm 的 License 标签**：这是 rpm 的必填元数据。按推荐取与网站服务条款（`/terms`）一致的版权口径，即产品名加运营方，第 5 轮在记录中写明实际取值。审计只检查不出现引擎和组件名。
+- **D11 版本号**：Linux 从 1.0.0 起步，与其他平台使用同一套版本号；`CLIENT_MIN_APP_VERSION` 是全局设置，提高它之前要确认 Linux 版本也已跟上。
+
+---
+
+## 5. Core 的 Linux 平台层（第 2 轮的主体）
+
+### 5.1 构建标签拆分
+
+- 现有 `engine/platform_unix.go` 和 `engine/sysdns.go` 的标签是“非 windows、非 android、非 ios”，**Linux 也会编进去**，而它们的内容是 macOS 的实现。必须先拆成 darwin 专用和 linux 专用两套。文件名和标签要能让人一眼看出归属。
+- `network/network_other.go` 当前服务于 Linux CI 单测。新增 `network_linux.go` 后，它不能再匹配 linux，并保留文件头注释的约束：GOOS=android 同时满足 linux 标签，必须显式排除。`native/core/mobile` 的平台拆分检查（`platform_split_test.go`）和 `network_windows_test.go` 一样要扩展断言：Android 不得链接 Linux 桌面实现，Linux 不得链接空桩。
+- `managed/platform.go` 的 `ClientPlatform()` 对 linux 返回 `linux`。把注释从“仅 CI”改为正式平台。
+- 原有 Linux CI 单测在非 root 下运行，不能因为改用真实实现而失败：真实实现只能在引擎启动路径里触碰系统；单测通过接口注入假的系统调用层。
+
+### 5.2 TUN 与路由
+
+- 沿用 Core 固定模板（`engine/config.go`：自动路由、自动检测出口、fake-ip DNS、拦截所有 53 端口、拒绝 QUIC 规则、末尾 REJECT），Linux 分支只加平台差异。
+- 设备名固定为 `asterlink0`（Linux 接口名不超过 15 个字符），`tunnelDevices` 据此识别自己的设备，同时识别其他 VPN（tun*、wg*、tailscale0 等）。识别到冲突时预检拒绝，并给出中文原因。
+- 以下各项**须实测**，结论写进第 2 轮记录和 `docs/linux-tun-design.md`：
+  - Linux 上 sing-tun 自动路由的策略路由表和规则优先级，以及它们是否与已有策略路由（Docker、云厂商、其他 VPN）冲突。
+  - `strict-route` 是否能阻断 IPv6 和局域网 DNS 泄漏，并且不误伤局域网访问。
+  - 协议栈选择 system / gvisor / mixed：既要考虑吞吐稳定性（按“稳定不塌陷”判定，不比峰值），也要考虑 5.7 的防火墙问题。
+  - 是否开启 nftables 的 auto-redirect。
+  - MTU：模板默认值与常见云主机路径 MTU（1450 / 1500）的配合。
+- 预检（连接前执行，任一不满足则拒绝连接，不做“降级继续”）：
+  - root 或具备 CAP_NET_ADMIN 和 CAP_NET_RAW；`/dev/net/tun` 可用；内核版本符合要求；
+  - nftables 或 iptables 可用（视第 2 轮最终方案而定）；
+  - 没有冲突的 VPN 或残留的同名设备，且找得到物理默认出口。
+
+  每个失败原因都新增一个错误码，中文文案只写在 Core 的 messages.go 里。
+
+### 5.3 出站绑定（防回环）
+
+- 账户 API 的独立传输层和节点拨号必须绕开隧道。Linux 实现 `bindToInterface`：用 SO_BINDTODEVICE 绑定物理默认出口；物理默认出口通过 netlink 读取主路由表的默认路由，排除自己和其他隧道设备。
+- `PhysicalDefault`、`ViaTunnel`、`otherTunnels`、`platformSignature`（网络签名，用于判定网络是否变化）、`platformResolvers` 全部实现，语义与 darwin、windows 版本一致。
+- 必须证明：隧道建立后，API 请求和节点连接的出口仍是物理网卡；断开后路由表、规则和 nftables 表都恢复到连接前的状态（逐项比对快照）。
+
+### 5.4 DNS 接管（三种机制，自动识别）
+
+目标与 macOS 一致：业务 DNS 一律进入隧道，由节点侧解析；只有节点自身的主机名允许直连解析（`proxy-server-nameserver`）。
+
+| 系统现状 | 识别方式 | 接管 | 恢复 |
+| --- | --- | --- | --- |
+| systemd-resolved 在运行（Ubuntu、Debian 12+ 桌面、Fedora） | 通过 D-Bus 查询 org.freedesktop.resolve1 | 通过 D-Bus 为隧道链路设置 DNS 198.18.0.2，设置路由域 `~.` 和默认路由标志，让所有查询都走隧道链路 | 链路消失时 resolved 会自动丢弃这些设置；守护进程仍主动撤销 |
+| resolv.conf 由 NetworkManager 管理（未使用 resolved） | 检查 resolv.conf 的属主和 NM 配置 | 优先通过 NM 的 D-Bus 接口设置临时的 DNS 优先级；做不到时改用下一行的方式 | 撤销 NM 设置 |
+| 静态 resolv.conf（多数服务器、RHEL 最小安装） | 普通文件，非符号链接 | 先在 `/var/lib/asterlink/` 中原子备份原文件（保留模式和属主），再原子替换为指向 198.18.0.2 的内容 | 原样恢复备份；备份损坏时阻断并提示修复，**不猜测内容** |
+
+- 恢复记录必须写在 `/var/lib`，不能写在 `/run`：被改写的 resolv.conf 在重启后仍然存在，所以“崩溃后又重启”的场景也要能恢复。
+- `asterlinkd --recover-network`（沿用 Core 的约定）在三个时机执行：systemd 停止后（ExecStopPost）、守护进程每次启动时、卸载脚本中。它是唯一的网络恢复入口。
+- 已知边界（与 macOS 相同）：浏览器自带的 DoH 不经过系统解析器，依靠 fake-ip 和全流量进隧道兜底。云主机的内网 DNS 名称（例如 `*.internal`）在连接期间会解析失败，写进指南。
+
+### 5.5 IPv6
+
+与其他平台的口径相同：节点带 IPv6 时，IPv6 进隧道；节点不带 IPv6 时，IPv6 被拒绝，不能从物理网卡漏出。须实测纯 IPv4、双栈和纯 IPv6 出口三种主机，并用现有 leakcheck 包的思路做自动检查。
+
+### 5.6 入站连接保护（服务器的硬性要求）
+
+- 风险：全设备自动路由下，服务器上已接受的入站连接（SSH、对外的 Web 服务）的回包会按策略路由进入隧道，导致 SSH 立即断开、对外服务中断。
+- 要求：回包必须走原物理网卡离开，可选方案二选一，由第 2 轮实测决定：
+  - 为物理网卡的本机地址加一条“源地址查主路由表”的策略规则，优先级高于隧道规则；未绑定源地址的出站连接不受影响。
+  - 用连接标记（conntrack mark）记录入站连接，回包按标记查主路由表。
+- 这条规则由守护进程在连接时安装、断开和恢复时撤销，并记入恢复记录。
+- 验收（CI 模拟，第 11.1 节）：“外网”命名空间中的 SSH 客户端和 HTTP 客户端经过模拟的物理网卡连入“主机”命名空间。在“连接 → 持续 10 分钟 → 断开”的全过程中，SSH 会话不断，HTTP 服务一直可以访问。真机 VPS 上的同项测试列入第 13 节补测。
+
+### 5.7 防火墙兼容
+
+- 风险：若采用 system 协议栈，隧道内 TCP 由内核协议栈终止，数据包从 `asterlink0` 进入 INPUT 链。ufw 默认拒绝入站，firewalld 把未知接口放进 public 区，都可能丢掉这些包，表现为“连上但全部超时”。nftables 中不同表的 accept 互不覆盖，所以在自己的表里放行也无效。
+- 方案（须实测，二选一或组合）：
+  - 对 TCP 使用 gvisor 协议栈或 mixed 协议栈，绕开主机 INPUT 链。
+  - 连接期间做**运行时**放行：firewalld 通过 D-Bus 把隧道接口临时加入 trusted 区（不写永久配置）；ufw 和 iptables 在其链首插入一条只匹配隧道接口的放行规则，断开和恢复时删除。
+- 验收矩阵：ufw 开启、firewalld 开启、纯 nftables 默认拒绝、iptables-legacy、无防火墙，五种主机都能正常转发，断开后防火墙规则与连接前逐条相同。
+
+### 5.8 网络管理器
+
+- 安装包放入 NetworkManager 配置片段，把 `asterlink*` 设为不受管理，防止 NM 接管隧道设备或改写它的 DNS。
+- systemd-networkd 如果有匹配所有接口的 .network 文件，须实测是否会干扰；如有干扰，同样放入“不受管理”片段。
+- 两个片段都由安装包维护，卸载时删除。
+
+### 5.9 云主机与内核细节（第 2 轮逐项实测）
+
+- 元数据服务 169.254.169.254 必须仍然可以访问，否则云主机的 agent、续期和监控会失效。链路本地地址段必须排除在隧道之外。
+- 严格反向路径过滤（rp_filter=1，RHEL 系默认值）与策略路由是否冲突；如有冲突，只对隧道接口做最小调整，并在恢复时还原。
+- Docker：容器流量（FORWARD 路径）是否进入隧道并被计费；Docker 内置 DNS 是否被接管。预期是进入隧道并计费，写进指南。
+- 时钟：服务器没有对时的情况下，Core 会保守换算授权时长并检测时钟跳变（已有逻辑）；指南提示启用 chrony 或 timesyncd。
+
+### 5.10 生命周期事件
+
+- **网络变化**：订阅 netlink 的路由和链路事件，签名变化时通知 Manager，与 macOS、Windows 的 `network_changed` 路径相同。
+- **休眠**（笔记本）：在 systemd-logind 上持有 delay 型的休眠抑制锁；收到“即将休眠”信号时，以 `lifecycle` 原因停止隧道并结清尾账，然后释放锁（在 logind 允许的延迟上限内完成）。唤醒后不自动重连，与桌面端的现有规则一致。
+- **关机和重启**：systemd 发送 SIGTERM，由 Core 现有的信号处理在 4 秒预算内结清、释放租约并恢复 DNS；systemd 单元的停止超时要留出余量。
+- **OOM**：守护进程设置负的 OOMScoreAdjust，降低服务器内存紧张时被优先杀死、导致尾账丢失的概率。硬杀仍然不能保证尾账，与其他平台口径一致。
+
+---
+
+## 6. asterlinkd 守护进程（第 3 轮）
+
+### 6.1 systemd 单元
+
+- 类型为 notify：就绪通知用纯 Go 实现，不引入 CGO；崩溃后自动重启并设置退避；停止后执行网络恢复；`WantedBy=multi-user.target`。开机时只启动守护进程，**不登录也不连接**（除非用户按 D3 开启了自动连接）。
+- 能力边界只保留 CAP_NET_ADMIN、CAP_NET_RAW、CAP_NET_BIND_SERVICE，以及改写 resolv.conf 所需的最小文件权限。加固项逐条实测，任何一条都不能阻断 DNS、路由、nftables 或 D-Bus 操作。候选包括：NoNewPrivileges、ProtectHome、PrivateTmp、限制地址族为 UNIX/INET/INET6/NETLINK、ProtectKernelModules。实测结论写进记录。
+- SELinux（RHEL、Fedora 强制模式）和 AppArmor（Ubuntu）下不提供自定义策略，但在强制模式下验收必须通过；失败时记录 AVC 拒绝信息，再决定处理方式。
+
+### 6.2 本机控制通道
+
+- 套接字 `/run/asterlink/control.sock`，目录 0755，套接字 0666：权限由守护进程自己判定，不依赖文件权限。启动时如果发现同名的陈旧套接字，先确认没有守护进程在监听，再替换；如果有，就拒绝启动。
+- 对端身份**只取自内核**：SO_PEERCRED 提供 uid、gid、pid；可执行文件取自 `/proc/<pid>/exe`。纵深防御要求对端程序必须是已安装的 `asterlink` 或 GUI 二进制；同 uid 进程注入或冒充的问题无法根治，在已知边界里写明（与 Windows 文档第 8 节同口径）。
+- 授权按 D4 执行。polkit 调用走纯 Go 的 D-Bus 实现，动作 ID 写进安装包中的 polkit 策略文件。
+- 首帧限制在 4 KiB，单帧上限沿用 Core 的逐命令上限表；帧格式错误时回一个错误后断开连接；每个 uid 的并发连接数设上限，防止本地占满连接。
+
+### 6.3 命令策略
+
+- Core 命令原样交给 `ipc.HandleOne`（同一个严格解码器）。在交给它之前，守护进程只做两项判定：
+  - **登录目标锁定**：`api_base` 和 `channel` 必须等于构建时通过 ldflags 编进守护进程的值（来自 `apps/linux/.env` 的 `APP_ENV`、`API_BASE_URL`），不一致时拒绝。与 Windows 的 CommandPolicy 一致，前端不能决定密码发往哪里。
+  - **设备 ID 为机器级**：存放在 `/var/lib/asterlink/device-id`，安装时生成，可读但不可写。登录载荷中的 `device_id` 必须等于它，所以命令行和 GUI 在同一台机器上只占一个设备名额。
+- 守护进程自有命令使用独立的命令名前缀（例如 daemon_hello、daemon_status、remember、autoconnect），由守护进程自己解码，不进入 Core 的命令表。daemon_hello 返回守护进程版本、协议版本、会话模式（随 GUI 持有或常驻）和所有者 uid。
+
+### 6.4 所有权与并发
+
+- 按 D5 执行。随 GUI 持有的会话：持有它的 GUI 连接关闭时，按“正常退出”结算并登出，与 Windows 管道关闭的行为相同。
+- 修改类命令（login、select_node、connect、disconnect、logout、refresh_catalog）全局串行；正在执行时，其他连接的修改类命令立即返回 `busy`，不排队。read_snapshot 直接读 Manager 快照，不等待正在执行的命令。
+
+### 6.5 版本门
+
+守护进程、命令行和 GUI 来自同一个安装包，版本必须相等。版本不一致时（升级后还在运行的旧 GUI），返回 `version_mismatch`，前端提示“已更新，请重新打开”。升级会重启守护进程，内存中的会话随之结束；开启了 D3 的服务器会自动重新登录并恢复连接。
+
+### 6.6 状态与文件
+
+| 路径 | 内容 | 权限 |
+| --- | --- | --- |
+| `/var/lib/asterlink/device-id` | 机器级设备 UUID | root 0644 |
+| `/var/lib/asterlink/network-recovery.json` | DNS、规则和防火墙改动的恢复记录（不含任何凭据） | root 0600 |
+| `/var/lib/asterlink/unattended/` | D3 开启时保存的邮箱和密码（可用时经 systemd-creds 加密）以及上次线路 ID | 目录 0700，文件 0600 |
+| `/var/lib/asterlink/core/` | Core 私有工作目录（受管配置的原子保存位置，沿用 Core 规则：0700 / 0600，冷启动时清理） | root |
+| `/run/asterlink/` | 控制套接字 | 见 6.2 |
+
+令牌和节点 YAML 不写入日志，也不进入命令行或 GUI；卸载并清除数据（purge）时删除 `/var/lib/asterlink`。
+
+### 6.7 日志与诊断
+
+- 日志写入 journald，复用 Core 现有的日志规则，不含令牌、密码或节点参数。
+- “复制诊断信息”和 `asterlink diagnose` 输出与其他平台相同的短报告：应用版本、系统（发行版和版本）、状态、错误码、时间。遵守 D9/D10 的约束，不出现引擎和组件名。
+
+---
+
+## 7. asterlink 命令行（第 4 轮）
+
+| 命令 | 作用 |
+| --- | --- |
+| `login` | 交互式输入邮箱和密码（终端不回显）；也支持 `--password-stdin` 供脚本使用。**不接受把密码写在命令行参数里**（会出现在进程列表中）。可加 `--remember` 开启 D3 |
+| `status` | 账户、套餐、到期时间、剩余流量（区分已确认和估算）、连接状态、当前线路；`--watch` 持续刷新，`--json` 输出机器可读格式 |
+| `nodes` | 线路列表：组名、地区、普通或专线、线路倍率、可用性；不显示任何服务器参数 |
+| `use <线路>` | 按序号或名称选择线路（对应 select_node） |
+| `connect` / `disconnect` | 连接或断开，显示进度，失败时显示 Core 返回的中文原因 |
+| `refresh` | 同步线路目录 |
+| `logout` | 结算后登出；同时清除 D3 保存的凭据 |
+| `autoconnect on/off` | 开机自动连接上次线路（需要先开启 `--remember`） |
+| `diagnose` | 输出短诊断报告，并给出预检结论（TUN、权限、冲突 VPN、防火墙、DNS 机制） |
+| `version` | 版本号（不含引擎信息） |
+
+- 退出码稳定且写进文档：成功、参数错误、未登录、无权限（未授权或 owner_busy）、业务拒绝（额度、到期、设备上限等）、网络错误、守护进程不可达、版本不一致，各对应一个固定值，脚本可以据此判断。
+- 所有用户可见文案都纳入 `scripts/test-app-copy.py` 扫描，帮助文本也包括在内。
+
+---
+
+## 8. 桌面 GUI（第 6、7 轮）
+
+### 8.1 复用与新增
+
+- **直接引用**（ProjectReference）`apps/windows/AsterLink.Shared`，不复制代码：SessionController、Presentation、ErrorText、DiagnosticsReport、CoreClient、IPC 帧、快照模型、LoginInput。为此 Shared 内不得出现 Windows 专属 API；Linux CI 会编译它，作为这条约束的守卫。
+- Linux 新增四个实现：
+  - `ICoreTransport`：连接控制套接字的传输层，先握手 daemon_hello，再收发命令。
+  - `ICredentialStore`：经 D-Bus 调用 freedesktop Secret Service（覆盖 GNOME Keyring、KWallet、KeePassXC）。Secret Service 不可用时禁用“记住密码”并说明原因，**不降级为明文**。
+  - `ILoginPreferences`：复用文件实现，路径为 `$XDG_CONFIG_HOME/asterlink/`。
+  - `IDeviceIdentity`：只读取守护进程的机器级设备 ID。
+- AppViewModel 从 Windows 版对照移植，把 WPF 的 Dispatcher 换成 Avalonia 的 UI 线程调度，业务判断不改。
+
+### 8.2 页面与视觉
+
+- 四个页面与 Windows 对应：登录、连接、线路、账户。布局、文案、状态颜色以 Windows 第 4 轮的设计和 macOS 的 28 个预览场景为准，品牌色取自 `--al-*` 令牌（见 `docs/brand-and-copy.md`）。
+- 使用系统窗口装饰，不自绘标题栏，避免 Wayland 客户端装饰和窗口管理器差异带来的问题。
+- 深浅色跟随系统：读取 xdg-desktop-portal 的 color-scheme 设置，读取不到时使用浅色。
+- 图标从 `frontend/brand/mark.svg` 管线生成：hicolor 主题的 16 到 512 像素 PNG 加 scalable SVG，以及托盘的空闲、在线、错误三种状态图标。纳入 `scripts/test-brand-assets.py` 校验。
+
+### 8.3 托盘与驻留
+
+- 有托盘宿主（StatusNotifierItem 监视器存在）时：与 Windows 相同，关闭窗口隐藏到托盘；托盘菜单提供“显示窗口、连接或断开、退出”。“退出”执行正常的结算和登出（随 GUI 持有的会话）。
+- 无托盘宿主时（例如 GNOME 未装扩展）：关闭窗口即退出应用；如果正在连接，先弹一次确认（“退出将断开连接”）。不出现“窗口关了但进程还在、却找不回来”的状态。
+- 不提供开机自启 GUI，与 macOS、Windows 一致；守护进程本身开机启动，但处于空闲状态。
+
+### 8.4 单实例与桌面会话
+
+- 每个桌面会话只运行一个 GUI 实例（锁放在 `$XDG_RUNTIME_DIR`）；再次启动时唤起已有窗口。在 Wayland 上可能受焦点限制，只要求窗口出现在任务栏。
+- 桌面注销时 GUI 进程结束，守护进程看到持有连接关闭，按 D5 结算。
+- 第二个桌面用户打开 GUI 时显示 `owner_busy` 的说明页，不能操作别人的会话。
+- GUI 能附着到命令行发起的常驻会话（同一个 uid），并显示“由命令行登录”；此时退出 GUI 不结束该会话。
+
+### 8.5 字体、输入法、缩放
+
+- 不打包字体：依赖系统的中日韩字体，安装包以弱依赖方式推荐 Noto CJK 字体。验收在全新的中文环境 Ubuntu 上进行，界面不能出现方块字。
+- 邮箱输入框在 fcitx5 和 IBus 下可以正常输入（Avalonia 的 Linux 输入法支持须实测）。
+- HiDPI 环境（缩放 125%、150%、200%）下布局不错位。
+
+### 8.6 发布形态
+
+- .NET 10 自包含、单文件发布，linux-x64 和 linux-arm64 两份。是否启用不变全球化（去掉 libicu 依赖）要先实测 Formatting 中的日期和数字格式没有变化再决定。
+- 不使用 SourceLink，DebugType 为 none，与 Windows 第 5 轮的发布清理规则一致。
+
+---
+
+## 9. 打包与分发（第 5 轮；第 7 轮加入 GUI；第 8 轮接入网站）
+
+### 9.1 安装后的文件布局
+
+- `/usr/lib/asterlink/asterlinkd`、`/usr/bin/asterlink`、`/usr/lib/asterlink/gui/`（GUI 单文件及其资源）
+- 系统集成文件：systemd 单元、polkit 策略、NetworkManager 片段、desktop 文件、各尺寸图标
+- 用户组 `asterlink`（安装时创建，不自动加入任何用户；指南说明怎样手动加入）
+
+### 9.2 一份描述生成三种包
+
+- nfpm 描述同时生成 deb 和 rpm（x64 和 arm64 各一份）。硬依赖只有 systemd：Go 静态二进制不依赖系统库。GUI 的运行库与中日韩字体写成弱依赖。
+- tar.gz 内容与 deb、rpm 相同，附带 install.sh 和 uninstall.sh（需要 root；脚本会检测发行版和 systemd，不满足时拒绝安装并说明原因）。适用于二级发行版。
+- 维护脚本的行为：
+  - **安装**：创建用户组和设备 ID，执行 daemon-reload，启用并启动服务。
+  - **升级**：重启服务，开启 D3 的机器会自动恢复连接。
+  - **卸载**：停止服务，执行 `--recover-network`，删除 NM 片段。
+  - **清除数据（purge 或 tar 卸载的完全清理）**：删除 `/var/lib/asterlink`。
+  - 各用户目录下的偏好和密钥环条目无法由卸载脚本清理（与 Windows 卸载的边界相同），在指南中说明。
+
+### 9.3 发布审计（沿用现有守卫）
+
+- `scripts/release_scrub.py` 增加 Linux 产物的审计：deb、rpm、tar.gz 及其中的二进制。
+  - 公开产物中不得出现引擎、组件名、许可证文件或源码说明；许可证、SBOM、发布信息只放在私有目录 `<公开名>-private/`。
+  - Go 二进制内残留的包路径按 D16 记入基线。
+  - deb 的描述、rpm 的 Summary 和 Description、desktop 文件、systemd 单元的 Description 都要接受扫描。
+- `scripts/test-app-copy.py` 纳入的 Linux 范围：命令行文案、GUI 的 XAML、安装脚本提示、desktop 文件和 polkit 消息。
+- `scripts/native_env.py` 与 env 契约测试要求 `apps/linux/.env.example` 的键与 macOS 完全一致（Windows 已有同样的规则）。
+- 打包脚本按下载后台表单的字段输出私有的录入单（与 `test-download-entry.py` 的现有约定一致）：版本、SHA-256、大小。
+
+### 9.4 网站与下载（第 8 轮）
+
+- `/download` 的 Linux 卡片改为可下载，系统要求取自第 3 节。服务器用户需要的“复制下载命令”使用稳定地址 `/api/v1/downloads/linux/<arch>/<format>`（重定向到当前版本）。**不提供“curl 管道到 bash”的一键脚本。**
+- 新增 `/guide/linux`（沿用 guide 按平台拆分的结构和 JSON-LD 规则），分为“桌面”和“服务器”两部分，包括：安装、登录、选线、连接、记住凭据和自动连接、防火墙与 Docker 说明、卸载、常见问题（SSH、云内网 DNS、无托盘）。
+- 首页继续不放 Linux（D14 不变）；SEO 文案和站点地图随指南页更新。
+
+---
+
+## 10. 计费与安全口径（不变，只列 Linux 相关点）
+
+- 计费仍是客户端上报：唯一的 Meter 在守护进程内；计数、上报节奏、尾账、倍率、租约、设备上限和配额判断全部沿用 Core，Linux 不新增任何计费逻辑。
+- 服务器长期在线：租约只由被接受的 `/traffic` 续期，规则不变。D3 自动重新登录产生的新会话会让旧会话按现有规则撤销，旧会话的尾账先结清。
+- 全设备 TUN 意味着本机所有用户和容器的流量都计入登录的账号，指南中要说明。
+- `security_audit_apps.md` 中 C-1（API 未做证书固定）、C-2（节点 TLS 使用系统 CA）属于 Core 层，修复后 Linux 自动获得；不要在 Linux 专属代码里另做一套。Linux 新增的攻击面是本机控制套接字，已在 6.2、6.3 中处理。
+
+---
+
+## 11. 测试体系
+
+| 层 | 在哪里跑 | 内容 |
+| --- | --- | --- |
+| 纯逻辑单测 | Mac 本机和 CI | 平台层的可注入逻辑、守护进程策略（对端、命令、所有权、版本门、无人值守）、命令行参数和退出码；Avalonia 视图模型（引用 Shared） |
+| 特权 TUN 与网络 | GitHub `ubuntu-24.04` / `ubuntu-22.04` runner（有 sudo 和 /dev/net/tun；**这是 Linux 相对 macOS 的优势，真实 TUN 可以每个 PR 都跑**） | 现有 `asterlink-tuntest`、`asterlink-testnode`、`asterlink-trafficsink`、leakcheck 扩展到 Linux：转发、DNS 接管、IPv6、出站绑定、断开后完全恢复、崩溃后恢复 |
+| 发行版矩阵 | CI 中的特权容器（以 systemd 为 PID 1 的官方镜像）：Ubuntu 22.04 / 24.04、Debian 12 / 13、Rocky 8 / 9、Fedora、openSUSE | 安装、启动、预检、DNS 机制识别、升级、卸载、purge 后无残留 |
+| arm64 | 交叉编译加 arm64 runner（第 1 轮核实私有仓库能否使用）；不可用时只做交叉编译加静态检查，运行验证记为 BLOCKED（无实机） | 同上（缩减集） |
+| 计费 | CI：Linux 守护进程对接私有 PostgreSQL 和后端（沿用 `test-native.py` 与 `asterlink-billtest`），经 11.1 拓扑中的 testnode 产生真实流量；对接线上测试后端的真机测试列入第 13 节补测 | 首报、60 秒上报、尾账、额度耗尽、到期、设备上限、重新分配 |
+| GUI | CI：Avalonia headless 渲染预览场景截图；Xvfb 加会话 D-Bus 加 StatusNotifierWatcher（托盘宿主）跑真实窗口；GNOME/KDE 真机列入补测 | 页面、托盘、深浅色、HiDPI |
+| 服务器网络场景 | CI 上的网络命名空间拓扑（11.1）加安装了 ufw、firewalld 和 Docker 的 runner 或特权容器 | SSH 不断、对外服务可达、防火墙兼容、Docker、模拟云元数据、rp_filter、长时间稳定性 |
+| 真机 | **当前没有**（第 0 节）。以后有机器时按第 13 节补测 | — |
+
+### 11.1 CI 替代测试（代替真机，第 2 轮建成，之后各轮复用）
+
+- **服务器拓扑模拟**：在 GitHub runner 上用网络命名空间搭三段网络，由 `scripts/test-native-linux.py --suite netsim` 自动创建和销毁：
+  - **“外网”命名空间**：运行 `asterlink-testnode`（节点）、`asterlink-trafficsink`（流量目标）、一个公共 DNS 模拟、一个 169.254.169.254 的“云元数据”HTTP 服务，以及用作“远程用户”的 SSH 客户端和 HTTP 客户端。
+  - **“主机”命名空间**：守护进程在这里运行；它只有一块经 veth 连到外网的“物理网卡”，默认路由、resolv.conf 或 resolved、rp_filter=1、sshd 和一个 HTTP 服务都按真实服务器的样子配置。
+  - **“局域网”段**：一个局域网 DNS 服务器，用于验证局域网 DNS 不泄漏。
+- **DNS 三种机制**：分别用带 systemd-resolved 的容器、NetworkManager 管理 resolv.conf 的容器、静态 resolv.conf 的容器覆盖。
+- **防火墙矩阵**：在特权容器或命名空间内分别启用 ufw、firewalld、纯 nftables 默认拒绝和 iptables-legacy，各跑一遍连接和断开。
+- **Docker**：runner 自带 Docker，验证容器流量进入隧道并被计费。
+- **长时间运行**：每个 PR 跑一次 30 分钟以内的短浸泡；完整浸泡（单个任务上限内取最长，约 5 小时）由手动触发的工作流运行，代替真机的 24 小时测试。
+- **休眠和注销**：用会话 D-Bus 模拟 logind 的“即将休眠”信号和 GUI 进程退出，验证结算顺序；真正的挂起和唤醒列入补测。
+- 边界（写进记录）：模拟拓扑证明的是路由、DNS、防火墙规则和计费逻辑正确，**不能证明**真实云厂商网络、真实桌面环境和真实硬件休眠下的表现。
+
+工作约定沿用 `client-handoff-workflow`：每轮一个 `worktree-linux-roundN-*` 分支和一个 PR；在 worktree 中从主检出克隆 Mihomo 子模块；证据写进第 14 节的记录。结果只写 PASS / FAIL / BLOCKED，没有实测的项目不得写 PASS。
+
+---
+
+## 12. 八轮开发安排与逐轮验收
+
+### 第 1 轮：环境锁定、Linux 构建与可行性探针
+
+- **工作**：
+  - 创建 `apps/linux/` 骨架（.env.example 和 toolchain.lock.json：Go、.NET SDK、Avalonia、nfpm 的版本，以及 Mihomo 和 sing-tun 的固定版本）。
+  - 新增 `scripts/build-native-linux.py`，以 `CGO_ENABLED=0` 交叉编译 linux/amd64 和 linux/arm64 的真实引擎二进制（第 3 轮之前先用 asterlink-core 和 tuntest 作为载体）。
+  - 新增 `linux.yml` 工作流。
+  - 在 CI 的 Ubuntu runner 上做**只读探针**：记录 sing-tun 在 Linux 上安装的路由、规则、nftables 表（按协议栈 system 和 gvisor 分别记录），以及 resolved 的状态。
+  - 确认 arm64 runner 是否可用。
+- **不做**：不实现平台层；不改动除 CI 临时 runner 之外的任何机器网络。
+- **验收**：
+  - L1-01：两种架构都能构建，`file` 显示为静态链接，版本输出中没有引擎信息。
+  - L1-02：Mac 上现有 Go 单测和 CI 原有任务全部通过（构建标签拆分的预备改动不能破坏 darwin、windows、android、ios）。
+  - L1-03：探针报告存档，并据此在记录中写出第 2 轮的协议栈和方案预判。
+  - L1-04：toolchain.lock 每项都标明核实方式。
+
+### 第 2 轮：Core 的 Linux 平台层与真实 TUN
+
+- **工作**：第 5 节全部内容：
+  - 构建标签拆分；netlink 出站绑定；DNS 的三种机制和恢复记录；IPv6；入站保护；防火墙兼容；NM 片段的规则内容；生命周期中的网络变化部分；预检和新错误码（写入 messages.go）。
+  - 让 tuntest、throughput、trafficsink 和 leakcheck 能在 Linux 上运行。
+- **验收**：
+  - L2-01（CI 特权）：连接后真实转发到 testnode；API 和节点连接从物理网卡出站；所有 DNS 查询都进入隧道；IPv6 按节点能力进入隧道或被拒绝。
+  - L2-02（CI 特权）：断开后路由、规则、nftables、防火墙和 resolv.conf 与连接前的快照逐项相同。
+  - L2-03（CI 特权）：连接期间 `kill -9`，执行 `--recover-network` 后完全恢复；再模拟“崩溃后重启”（恢复记录仍在）也能恢复。
+  - L2-04（容器矩阵）：三种 DNS 机制分别被正确识别并接管。
+  - L2-05（CI 模拟拓扑，11.1）：SSH 在“连接 → 10 分钟 → 断开”的全过程中不断，对外 HTTP 服务一直可访问。真机 VPS 部分记为 BLOCKED（无实机），列入补测 R-01。
+  - L2-06（CI 防火墙矩阵）：ufw、firewalld、纯 nftables、iptables-legacy 下均能转发，断开后防火墙规则还原。真机部分列入补测 R-02。
+  - L2-07（CI 模拟）：模拟的云元数据可访问；Docker 容器流量进入隧道；rp_filter=1 无冲突。真实云厂商网络列入补测 R-03。
+  - L2-08：吞吐稳定性按 `docs/speed-troubleshooting.md` 的判定标准执行（不塌陷到几百 kbit/s），协议栈选择写进记录。
+  - **风险标注（不停下）**：L2-05 或 L2-06 在 CI 模拟中有任何一项无法达成时，本轮记录和 PR 描述醒目写明原因和可选方案，然后继续第 3 轮（第 0 节）。
+
+### 第 3 轮：asterlinkd 守护进程与 systemd
+
+- **工作**：第 6 节全部内容：
+  - 在进程内托管 Core；实现控制套接字、对端判定、polkit 和用户组授权；登录目标锁定；机器级设备 ID；所有权（D5）；修改类命令串行、快照并发；版本门；systemd 单元和加固；休眠抑制锁；关机结算；启动时恢复。
+- **验收**：
+  - L3-01：策略单测覆盖每一种拒绝原因：非授权 uid、对端程序不符、登录目标不一致、设备 ID 不一致、`owner_busy`、`busy`、`version_mismatch`、超大帧、首帧过大。
+  - L3-02（CI，runner 上的真实 systemd）：安装单元后进入就绪状态；SIGTERM 在超时前结清并恢复网络；崩溃后自动重启，网络已恢复，会话需要重新登录。
+  - L3-03：90 秒的连接命令执行期间，read_snapshot 不被阻塞。
+  - L3-04：一个 GUI 模拟客户端断开连接后，随 GUI 持有的会话被结算并登出；常驻会话不受影响。
+  - L3-05（CI，模拟 logind 信号）：收到“即将休眠”信号后，尾账在释放抑制锁之前结清，之后处于断开状态。真实笔记本挂起和唤醒列入补测 R-04。
+  - L3-06：在 SELinux 强制模式（Rocky 9）下启动和连接都正常，没有 AVC 拒绝。
+
+### 第 4 轮：asterlink 命令行与服务器完整闭环（含计费）
+
+- **工作**：
+  - 第 7 节的全部命令；D3 无人值守：凭据加密存储、会话到期时一次自动重登、开机自动连接；`--json` 输出与退出码；文案纳入守卫。
+  - asterlink-billtest 支持 Linux。
+- **验收**：
+  - L4-01（CI，私有后端加 11.1 拓扑）：命令行对接后端，完成登录、查看线路、选线、连接、产生流量、断开的全过程；后端账本的上传和下载与本机计数一致（误差口径与其他平台的计费验收文档相同）。
+  - L4-02：额度耗尽、套餐到期、设备上限、线路重新分配（P01 到 P03）的表现与 Windows 的验收文档一致。
+  - L4-03：开启记住凭据后，把会话时长调短来模拟到期，确认自动重登一次；把密码改错后不再重试。
+  - L4-04（CI）：开启自动连接后重启守护进程（模拟开机：systemd 停止再启动服务），自动连接上次线路；关闭后保持空闲。真实整机重启列入补测 R-05，对接线上测试后端的完整闭环列入补测 R-06。
+  - L4-05：命令行参数、`ps` 输出和日志中都找不到密码和令牌（自动扫描）。
+  - L4-06：退出码表中的每一项都有测试覆盖。
+
+### 第 5 轮：打包、发行版矩阵与“服务器版可发布”
+
+- **工作**：第 9.1–9.3 节：nfpm 描述、tar.gz 脚本、维护脚本、rpm GPG 签名流程（签名密钥不进仓库，也不写在命令行里）、发布审计与文案守卫的 Linux 扩展、下载后台录入单。
+- **验收**：
+  - L5-01（容器矩阵，全部一级发行版加 openSUSE）：安装后服务处于运行状态，预检通过；升级后服务重启，开启 D3 的机器会自动恢复连接；卸载后网络完全还原；purge 后没有残留文件、用户组或单元。
+  - L5-02：`release_scrub.py` 对三种包的审计为零问题；私有目录内容完整。
+  - L5-03：以“不装推荐依赖”方式安装时，不会拉入任何 X11 或字体包。
+  - L5-04（CI）：手动触发的完整浸泡（约 5 小时，11.1）中流量持续、计费连续、没有塌陷或泄漏。真机 24 小时运行列入补测 R-07。
+  - **里程碑（不停下）**：本轮合并后，“服务器 / 命令行版”在 CI 层面具备发布条件，直接进入第 6 轮。是否在真机补测前对外发布，由用户另行决定。
+
+### 第 6 轮：Avalonia GUI，包括页面、凭据和托盘
+
+- **工作**：
+  - 第 8.1–8.3、8.5 节：工程引用 Shared；实现四个平台接口和四个页面；Secret Service；托盘和无托盘退化；深浅色；品牌图标管线。
+  - 预览场景：对照 macOS 的 28 个场景，用 headless 渲染出图。
+- **验收**：
+  - L6-01：视图模型单测通过；Shared 在 Linux CI 上编译和测试都通过。
+  - L6-02：预览截图与 Windows 和 macOS 并排比对，布局和文案一致，存入 `docs/images`。
+  - L6-03：没有 Secret Service 时“记住密码”被禁用，任何地方都没有明文落盘（自动扫描用户目录）。
+  - L6-04：文案守卫和品牌资产守卫覆盖到 Linux。
+  - L6-05（Xvfb）：真实窗口可以启动、登录、在 testnode 上连接和断开。
+
+### 第 7 轮：GUI 的桌面集成
+
+- **工作**：
+  - 第 8.4、8.6 节：单实例、桌面注销、第二个用户、附着常驻会话、休眠体验、HiDPI、输入法。
+  - GUI 进入 deb 和 rpm（弱依赖），并补充 desktop 文件与图标的安装和卸载。
+- **验收**（CI：Xvfb 加会话 D-Bus，11.1）：
+  - L7-01：deb 安装后，desktop 文件和图标通过 `desktop-file-validate` 等校验；GUI 能从 desktop 文件的启动命令启动；有托盘宿主时托盘注册成功、关窗驻留正常；去掉托盘宿主后按 8.3 的规则退化。
+  - L7-02：同一套检查在 Fedora 容器里用 rpm 安装后重复一遍。
+  - L7-03：在 zh_CN 环境并安装了推荐字体时，截图中没有方块字；缩放 1.5 倍渲染的布局截图正常。
+  - L7-04：结束 GUI 进程（模拟桌面注销）后，随 GUI 持有的会话在私有后端显示离线（租约已释放）。
+  - L7-05：安装升级包后，旧 GUI 提示重新打开。
+  - 真实 GNOME、KDE（Wayland）、fcitx5 输入、HiDPI 显示器列入补测 R-08、R-09。
+
+### 第 8 轮：网站接入、回归与发布交接
+
+- **工作**：
+  - 第 9.4 节的网站部分（下载卡片、`/guide/linux`、SEO）。
+  - 新增文档：`docs/linux-release.md`、`docs/linux-tun-design.md`、`docs/linux-daemon.md`、`docs/linux-ui.md`。
+  - README 增加 Linux 段落；完善 `linux.yml` 并检查 CI 时长余量；发布演练（`test-release-rehearsal.py` 扩展到 Linux）。
+  - 汇总 U 项。
+- **验收**：
+  - L8-01：网站的类型检查、lint、构建和现有浏览器测试全部通过；Linux 下载卡片和指南页的结构化数据校验通过。
+  - L8-02：完整回归：Core 全平台单测、四个现有平台的任务、Linux 全部套件。
+  - L8-03：从下载后台录入到网站跳转下载再到 SHA-256 校验的全链路演练通过。
+  - L8-04：文档与实际行为逐条核对。
+
+---
+
+## 13. 真机补测清单与用户事项（从 U-80 开始）
+
+### 13.1 真机补测（当前没有机器；开发不等待，第 0 节）
+
+以后有 Linux 机器或云主机时，按下表一次性补测。用到的机器包括：x64 VPS 两台（Ubuntu 24.04、Rocky 9，**不得是生产业务机**，可以接受连接期间断网）、一台 Ubuntu 24.04 GNOME 桌面、一台 Fedora KDE 桌面（虚拟机也行）。
+
+| 编号 | 内容 | 对应验收项 |
+| --- | --- | --- |
+| R-01 | VPS 上 SSH 与对外服务在连接全过程中不断 | L2-05 |
+| R-02 | VPS 上 ufw（Ubuntu）、firewalld（Rocky）共存 | L2-06 |
+| R-03 | 真实云厂商的元数据服务、内网 DNS、MTU 和吞吐稳定性 | L2-07、L2-08 |
+| R-04 | 笔记本真实挂起和唤醒 | L3-05 |
+| R-05 | 整机重启后自动连接 | L4-04 |
+| R-06 | 对接线上测试后端的计费闭环（真实账号与线路） | L4-01、L4-02 |
+| R-07 | deb、rpm 全新安装后连续使用 24 小时 | L5-04 |
+| R-08 | GNOME 与 KDE（Wayland）上的托盘、窗口和桌面注销 | L7-01、L7-02、L7-04 |
+| R-09 | fcitx5 和 IBus 中文输入、HiDPI 显示器 | L7-03 |
+| R-10 | arm64 真机运行（若 CI 没有 arm64 runner） | 第 11 节 arm64 行 |
+
+### 13.2 用户事项
+
+- U-80：（已确认，2026-11-30）D1–D11 按推荐执行；没有真机，开发不停。
+- U-81：以后有机器时执行 13.1 的 R-01 至 R-10。在此之前，Linux 版是否对外发布由用户决定。
+- U-82：提供 rpm 签名用的 GPG 密钥（由用户保管），并确认网站公钥的发布位置。没有提供时，第 5 轮用 CI 临时生成的测试密钥验证签名流程，正式包记为 BLOCKED。
+- U-83：正式发布前，在下载后台录入 Linux 各个包并发布，然后检查网站下载。
+
+---
+
+## 14. 交接规则与进度记录
+
+- 每轮开工前先读本节最后一条记录和对应轮次的条目；每轮结束后在本节追加一条记录，内容包括：日期、分支和 PR、做了什么、验收项逐条的 PASS / FAIL / BLOCKED 及证据位置、偏离计划的地方和原因、下一轮注意事项。
+- 真机项按第 0 节记为 `BLOCKED（无实机）`，并注明替代测试和对应的补测编号（R-xx）；不因此停下或推迟合并。
+- 计划需要变更时（例如第 2 轮的实测推翻了某个预判），先改正文对应段落，再在记录里写明改了什么、为什么改。
+- 发现不属于 Linux 的问题（Core 共用逻辑、其他平台、网站其他部分）时，只记录并报告，不在 Linux 轮次里顺手修改。
+
+（暂无记录）

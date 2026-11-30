@@ -1,0 +1,145 @@
+name: Linux client CI
+
+# Scope (handoff_linux.md round 1): the toolchain lock agrees with the repository, the shared Go Core and the test
+# tools build as static CGO-free ELF binaries for linux/amd64 and linux/arm64, are stripped and release-scrub clean,
+# vet for both architectures, and run natively on an x64 and an arm64 runner. The probe job then starts the pinned
+# Mihomo TUN with the Core's template inside THROW-AWAY network namespaces (never the runner's own namespace, which
+# keeps its route to GitHub) and records rules, routes, nftables, DNS paths, inbound sessions and leftovers for each
+# TUN variant (docs/linux-tun-probe.md). The probe observes; it does not judge the product, which has no Linux
+# network layer yet (round 2). Real machines are not available (handoff_linux.md section 0).
+
+on:
+  pull_request:
+    paths:
+      - 'apps/linux/**'
+      - 'native/core/**'
+      - 'native/third_party/**'
+      - 'scripts/prepare_mihomo.py'
+      - 'scripts/native_env.py'
+      - 'scripts/linux_native.py'
+      - 'scripts/build-native-linux.py'
+      - 'scripts/test-native-linux.py'
+      - 'scripts/linux/**'
+      - 'scripts/release_scrub.py'
+      - 'scripts/release-scrub-baseline.json'
+      - 'apps/macos/.env.example'
+      - 'apps/windows/global.json'
+      - '.github/workflows/linux.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/linux/**'
+      - 'native/core/**'
+      - 'native/third_party/**'
+      - 'scripts/prepare_mihomo.py'
+      - 'scripts/native_env.py'
+      - 'scripts/linux_native.py'
+      - 'scripts/build-native-linux.py'
+      - 'scripts/test-native-linux.py'
+      - 'scripts/linux/**'
+      - 'scripts/release_scrub.py'
+      - 'scripts/release-scrub-baseline.json'
+      - 'apps/macos/.env.example'
+      - 'apps/windows/global.json'
+      - '.github/workflows/linux.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vpn-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: '1.26.6'
+
+jobs:
+  build:
+    name: Linux lock, static builds amd64 and arm64, vet, x64 run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Prepare the hash-locked Mihomo lifecycle patch
+        run: python3 scripts/prepare_mihomo.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: native/core/go.sum
+      - name: Foundation and core suites
+        run: python3 scripts/test-native-linux.py --suite foundation --suite core --out artifacts/native-linux/ci-x64 --report artifacts/native-linux/ci-x64-results.json
+      - name: Build script, Debug channel (engine revision stamped, not scrubbed)
+        run: python3 scripts/build-native-linux.py --configuration Debug --arch amd64 --no-tools --out artifacts/native-linux/debug
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-build-x64
+          path: |
+            artifacts/native-linux/ci-x64-results.json
+            artifacts/native-linux/ci-x64/build/build-info.json
+            artifacts/native-linux/debug/build-info.json
+          if-no-files-found: warn
+
+  arm64:
+    name: Linux arm64 native run
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Prepare the hash-locked Mihomo lifecycle patch
+        run: python3 scripts/prepare_mihomo.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: native/core/go.sum
+      - name: Core suite on arm64
+        run: python3 scripts/test-native-linux.py --suite core --out artifacts/native-linux/ci-arm64 --report artifacts/native-linux/ci-arm64-results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-build-arm64
+          path: |
+            artifacts/native-linux/ci-arm64-results.json
+            artifacts/native-linux/ci-arm64/build/build-info.json
+          if-no-files-found: warn
+
+  probe:
+    name: Linux TUN probe in throw-away namespaces (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ['ubuntu-24.04', 'ubuntu-22.04']
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Prepare the hash-locked Mihomo lifecycle patch
+        run: python3 scripts/prepare_mihomo.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: native/core/go.sum
+      - name: Download modules as the runner user
+        working-directory: native/core
+        run: go mod download
+      - name: Probe (root, namespaces only)
+        run: sudo -E env "PATH=$PATH" python3 scripts/test-native-linux.py --suite probe --allow-network-changes --out artifacts/native-linux/probe-${{ matrix.runner }} --report artifacts/native-linux/probe-${{ matrix.runner }}-results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-probe-${{ matrix.runner }}
+          path: |
+            artifacts/native-linux/probe-${{ matrix.runner }}-results.json
+            artifacts/native-linux/probe-${{ matrix.runner }}/runner-facts.json
+            artifacts/native-linux/probe-${{ matrix.runner }}/probe-summary.json
+            artifacts/native-linux/probe-${{ matrix.runner }}/*/report.json
+            artifacts/native-linux/probe-${{ matrix.runner }}/*.log
+            artifacts/native-linux/probe-${{ matrix.runner }}/*.json
+          if-no-files-found: warn

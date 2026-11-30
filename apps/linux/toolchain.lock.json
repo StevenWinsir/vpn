@@ -1,0 +1,55 @@
+{
+  "contract": "asterlink-linux-toolchain-lock",
+  "locked_on": "2026-11-30",
+  "round": 1,
+  "note": "Versions are pinned here so a build never silently upgrades (handoff_linux.md round 1, L1-04). 'verified' says how each fact was established; anything not marked as built or run must be re-checked before the round that first relies on it. scripts/test-native-linux.py --suite foundation compares this file with ci.yml, linux.yml, go.mod, the Mihomo gitlink and the Windows global.json.",
+  "go": {
+    "version": "1.26.6",
+    "targets": [
+      {"GOOS": "linux", "GOARCH": "amd64", "GOAMD64": "v1", "CGO_ENABLED": "0"},
+      {"GOOS": "linux", "GOARCH": "arm64", "CGO_ENABLED": "0"}
+    ],
+    "verified": "same version as ci.yml GO_VERSION; both targets built statically (ELF, no interpreter) on macOS in round 1 and natively on the linux.yml runners"
+  },
+  "mihomo": {
+    "commit": "70f0570405c3c2c47bb113b88db95006d239b346",
+    "submodule": "native/third_party/Clash.Meta",
+    "patch": "asterlink-mihomo-v2 (scripts/prepare_mihomo.py)",
+    "verified": "gitlink of native/third_party/Clash.Meta; unchanged by round 1"
+  },
+  "sing_tun": {
+    "version": "v0.4.22",
+    "verified": "native/core/go.mod (indirect); its Linux routing behaviour is recorded by the round-1 probe (docs/linux-tun-probe.md), not assumed"
+  },
+  "dotnet": {
+    "sdk": "10.0.401",
+    "rid": ["linux-x64", "linux-arm64"],
+    "verified": "same SDK as apps/windows/global.json (shared AsterLink.Shared); not yet used on Linux - first build in round 6"
+  },
+  "avalonia": {
+    "version": "12.1.6",
+    "channel": "stable",
+    "published": "2026-11-09",
+    "source": "https://api.nuget.org/v3-flatcontainer/avalonia/index.json",
+    "verified": "read from the NuGet feed on 2026-11-30 (12.2.0 of 2026-11-23 exists; the older patch line is preferred for stability); not yet built - re-check in round 6"
+  },
+  "nfpm": {
+    "version": "2.49.0",
+    "released": "2026-11-12",
+    "downloads": {
+      "linux_x86_64": {"file": "nfpm_2.49.0_Linux_x86_64.tar.gz", "sha256": "2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7"},
+      "linux_arm64": {"file": "nfpm_2.49.0_Linux_arm64.tar.gz", "sha256": "d4eee71839e92c68cbd3b101640bad32d2856fc551acae0635be9118e48c9d9c"}
+    },
+    "source": "https://github.com/goreleaser/nfpm/releases/tag/v2.49.0 (checksums.txt)",
+    "verified": "release and checksums read from GitHub on 2026-11-30; not yet downloaded or run - first use in round 5"
+  },
+  "ci": {
+    "runners": ["ubuntu-24.04", "ubuntu-22.04", "ubuntu-24.04-arm"],
+    "verified": "pinned labels in .github/workflows/linux.yml (no moving *-latest alias); the repository is public, so the arm64 hosted runner is available - see the round-1 record for the job that actually ran on it"
+  },
+  "support_floor": {
+    "kernel": "4.18",
+    "systemd": "239",
+    "verified": "planning floor from handoff_linux.md section 3 (RHEL 8); measured by the distribution matrix from round 5"
+  }
+}
