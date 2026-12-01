@@ -71,7 +71,7 @@
 
 ### 4.2 到期自动重新登录（一次）
 
-原生会话的绝对时长是 `SESSION_HOURS`（默认 12 小时）。会话被服务器以 `native_session_expired` 或 `native_session_required` 结束时，如果结束的是**记住账号的那位用户的常驻会话**，后台任务用记住的密码重新登录一次（新会话仍是该用户的常驻会话）；原会话如果处于连接中（包括正在连接），再选同一线路并连接。整个过程在修改槽内进行，与任何前端命令一样一次一个；期间其他修改类命令得到 `busy`。数据通路中断约数秒（重新登录加重新连接）。
+原生会话的绝对时长是 `SESSION_HOURS`（默认 12 小时）。会话被服务器以 `native_session_expired` 或 `native_session_required` 结束时，如果结束的是**记住账号的那位用户的常驻会话**，后台任务用记住的密码重新登录一次（新会话仍是该用户的常驻会话）；原会话如果处于连接中（包括正在连接），再选同一线路并连接。整个过程在修改槽内进行，与任何前端命令一样一次一个；期间其他修改类命令得到 `busy`。数据通路中断约数秒（重新登录加重新连接）。后台任务在每次登录和连接成功时就记下这个会话（所有者、是否连接、线路、Core 的代次），每秒的采样只做补充；所以登录后一秒内就被结束的会话也不会被漏掉，而登录之前取得的旧快照（代次更小）也不会被误认为新会话的结束。
 
 “一次”沿用 Windows 的规则，并为长期在线的服务器明确为：
 
@@ -98,6 +98,6 @@
 
 ## 6. 验证方式与边界
 
-- 单测（任何系统）：`internal/linuxcli` 在真实 Unix 套接字上驱动真实的 linuxd 守护进程、真实 Manager 和迷你 API：整个命令流程、`--json` 不含文案、每个退出码、中文文案来自 Core、`status --watch`、诊断输出；Linux 上 `TestReadSecretDoesNotEcho` 在伪终端上确认密码不回显且终端设置恢复。`internal/linuxd` 的 D3 测试：文件模式与加密、损坏不猜测、只记住被接受的密码、不带 `--remember` 的登录和 logout 清除、一次自动登录并重连同一线路、立即再次到期不再登录、人工登录重新开启、密码被拒只试一次、服务不可达时重试、开机自动连接、上次线路下线。
+- 单测（任何系统）：`internal/linuxcli` 在真实 Unix 套接字上驱动真实的 linuxd 守护进程、真实 Manager 和迷你 API：整个命令流程、`--json` 不含文案、每个退出码、中文文案来自 Core、`status --watch`、诊断输出；Linux 上 `TestReadSecretDoesNotEcho` 在伪终端上确认密码不回显且终端设置恢复。`internal/linuxd` 的 D3 测试：文件模式与加密、损坏不猜测、只记住被接受的密码、不带 `--remember` 的登录和 logout 清除、一次自动登录并重连同一线路、立即再次到期不再登录、人工登录重新开启、密码被拒只试一次、服务不可达时重试、开机自动连接、上次线路下线；`TestRearmedThenRefusedPassword` 按 CI 的顺序把这些串在一起（`ASTERLINK_SLOW=1` 时用产品的 1 秒采样间隔）。
 - CI（`--suite cli-container`）：以 systemd 为 PID 1 的一次性容器内带 PostgreSQL；后端为 `backend/internal/api` 的计费测试世界（真实 Gin 路由与 PostgreSQL，`TestAndroidBillingWorld`，本轮新增 `session_expire`、`password`、`token_check`、`fill`/`unfill` 控制），运行在第 2 轮拓扑服务器命名空间的 127.0.0.1:18980；线路指向拓扑中的受控节点；守护进程是固定该 API 的测试构建，单元原样安装；命令行装在 `/usr/bin/asterlink`，以 `asterlink` 组成员身份运行。另在守护进程启动前运行 Linux 版 `asterlink-billtest`（B01 两种倍率的精确账本、B02 丢失确认）。
 - 不能证明：真实云主机上整机重启后的自动连接（补测 R-05）；线上测试后端和真实线路的计费闭环（R-06）；systemd 249/239 系统上的 `file` 保护方式只由单测覆盖（第 5 轮发行版矩阵会在这些系统上安装运行）。
