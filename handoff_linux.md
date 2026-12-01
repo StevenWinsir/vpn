@@ -640,3 +640,40 @@
   - 第 3 轮的守护进程调用 `engine.RecoverNetwork`（启动、ExecStopPost、卸载），状态目录用默认的 `/var/lib/asterlink`；systemd 加固项不能挡住 `/proc/sys/net/ipv4/conf/*/src_valid_mark` 的写入、nf_tables netlink 和 `resolvectl`/`nmcli`/`firewall-cmd` 的 D-Bus 调用。
   - 守卫和 DNS 接管都在 Core 内部，守护进程不必再装任何网络规则。
   - 测试拓扑可直接复用：`scripts/test-native-linux.py --suite container --container netsim-...`；第 4 轮计费闭环可在同一拓扑里加私有后端。
+
+
+### 第 3 轮记录（2026-12-01）
+
+- **分支和 PR**：`worktree-linux-round3-daemon`（worktree `.claude/worktrees/linux-round3`，基于 main `eb46475`），PR #125。证据取自 Linux 运行 46605555216（代码头 `8927b59`）的产物 linux-systemd、linux-selinux 与 linux-build-x64。
+- **做了什么**：
+  - `native/core/internal/linuxd`：纯策略（构建身份、布局、D4 对端判定、命令策略——登录目标/设备 ID/版本锁定、D5 所有权、修改类命令串行）、套接字服务（首帧 daemon_hello ≤4 KiB、之后 ≤16 KiB、读不出的帧回答一次后断开、每 uid 8 个连接、按 request_id 乱序回答）、内核事实（SO_PEERCRED、/proc 的 exe/status/stat）、polkit 与 logind（godbus/dbus v5，纯 Go）、纯 Go sd_notify、机器级设备 ID、陈旧套接字处理。设计见 `docs/linux-daemon.md`。
+  - `native/core/cmd/asterlinkd`：入口（`--version`、`--recover-network`、服务主体）；启动恢复、Core 私有目录、`READY=1`、休眠抑制锁、SIGTERM 先恢复 DNS 再在 12 秒内结清；引擎的 stdout 丢弃，journald 只收守护进程自己的行（uid、pid、命令、错误码）。
+  - Core：`managed.Manager.Suspend`（休眠前结束隧道，租约以 `lifecycle` 释放，无隧道时不改任何状态，单测 `TestSuspendSettlesAndReleasesBeforeReturning`）；messages.go 新增 8 个错误码的中文文案（复制守卫通过）。
+  - 打包文件（第 5 轮装入包）：`apps/linux/packaging/systemd/asterlinkd.service`（Type=notify、ExecStopPost 恢复、Restart=on-failure、加固）、`polkit/vip.asterlink.daemon.policy`；foundation 套件新增 `packaging.systemd_unit`、`packaging.polkit`。
+  - 构建：Linux 的产品二进制改为 `asterlinkd`（Core 在进程内，交接书 2.2），`APP_ENV`、`API_BASE_URL` 经 ldflags 编入；`asterlink-core` 改为工具（第 2 轮拓扑仍用它恢复网络）；发布审计基线加 `*asterlinkd`；core 套件检查 asterlinkd 不链接测试包（`internal/testapi`、`internal/harness`）、`--version` 只打印版本、非 root 启动被拒。
+  - 测试：`internal/testapi`（迷你客户端 API，仅测试）、`asterlink-daemontest`（api / client / logind 替身）、`scripts/linux/daemon_suite.py` 与 `test-native-linux.py` 的 `systemd`、`systemd-container`、`selinux-vm` 套件；`linux.yml` 新增两个任务。
+- **验收**：
+  - 构建：asterlinkd 静态 ELF、CGO 关闭、已去符号，amd64 45,875,362 字节、arm64 41,812,130 字节（比第 2 轮的 Core 多约 0.4 MB：守护进程与 godbus）；发布审计只有与 Core 同口径的包路径残留；`go list -deps` 证明链接了引擎且没有测试包；x64 与 arm64 runner 上原生运行 `--version` 只打印版本，非 root 启动退出 1。
+  - L3-01 PASS。`internal/linuxd` 单测（Mac 与 Linux CI 都跑）：`TestCommandPolicyRefusesEachReason`（16 种：登录目标、渠道、设备 ID、版本、未知命令、daemon_hello 超 4 KiB、各类畸形载荷、逐命令超长、协议版本……）、`TestPeerAuthorization`（9 种：root、未安装程序、读不出程序、主组、附加组、polkit 放行、polkit 拒绝、polkit 不可用、无组）、`TestOwnershipAndSerialisation`（owner_busy、root、busy、抢占）、`TestDaemonRefusalsOverTheSocket`（在真实 Unix 套接字上：首帧不是 hello、首帧超 4 KiB、未安装程序、未授权、角色冒充、版本不符、登录目标/设备/版本锁定且被拒登录不到达 API、后续帧超 16 KiB、连接数上限）、`TestOwnerBusyAndBusy`。真实内核凭据下的同类拒绝见 L3-04。
+  - L3-02 PASS（CI：以 systemd 为 PID 1 的一次性 Ubuntu 24.04 容器，以及 Rocky 9 虚拟机，两处结果相同）。原样的产品单元：`systemctl start` 在 READY 后返回，状态 `idle`；文件权限与 6.6 一致；运行中进程的能力边界恰为 4 项、seccomp 过滤开启、no_new_privs=1；真实引擎经受控节点连接，下载 32 MiB；`systemctl stop` 0.0 s（容器）/ 0.6 s（虚拟机）完成，API 收到的下行从中途的 25,166,215 增至 33,554,988（尾账已报），租约释放、登出 1 次，ExecStopPost 退出 0，规则/路由/nftables/resolv.conf/rp_filter 与连接前逐项相同；连接中 SIGKILL：2.3 s / 2.7 s 后自动重启（NRestarts 0→1），网络与连接前相同，新进程无会话、需重新登录。
+  - L3-03 PASS。单测：4 秒的连接期间 156 次 read_snapshot，最慢 1.2 ms；systemd 下：准入等待 17 秒的连接期间 170 / 176 次（同一连接与另一连接），最慢 1–2 ms。**偏离**：没有用满 90 秒——Core 每个请求上限 20 秒（`apiclient.RequestTimeout`），单次准入只能拖到 20 秒以内；机制与时长无关（快照不经过修改槽）。
+  - L3-04 PASS。单测与 systemd 下都覆盖：GUI 的会话在其连接关闭后结清（租约以 user 释放、登出、状态 signed_out）；命令行会话在命令行离开、GUI 附着又退出后仍为 connected。systemd 下另用真实用户与内核凭据：非组用户 `unauthorized`、组用户运行未安装的副本 `peer_rejected`、命令行冒充 GUI `peer_rejected`、旧版本 `version_mismatch`、组用户经已安装程序登录、另一组用户 `owner_busy`、daemon_status 给出所有者与模式、root 可操作。Rocky 9 上真实 polkit 在运行，对无活动会话的用户答复“否”（`L3-04.polkit-refusal`）。**polkit 放行**（活动的本地桌面会话）BLOCKED（无实机），判定逻辑由单测覆盖，补测 R-08。
+  - L3-05 PASS（CI 模拟）；真实笔记本挂起和唤醒 BLOCKED（无实机），补测 R-04。替代方式：容器的系统总线上由替身占用 `org.freedesktop.login1`（真实的总线名、`delay` 抑制锁描述符和 `PrepareForSleep` 信号），systemd-logind 被屏蔽。结果：持有 1 个 delay 锁；信号后 22 ms 释放（上限 5000 ms）；API 记录的 lifecycle 释放（.780806）与最后一次上报（.780359）都早于抑制锁释放（.781069）；之后 ready、最后错误 `lifecycle_reconfirmation_required`；`PrepareForSleep(false)` 后重新取得抑制锁，没有自动重连。单测 `TestSleepEndsTheConnectionBeforeReturning` 覆盖同一顺序。
+  - L3-06 PASS（CI 虚拟机：Rocky Linux 9.9 官方 GenericCloud 镜像，SHA-256 与发布值相符，KVM，SELinux Enforcing，firewalld 运行）。守护进程域 `unconfined_service_t`、二进制标签 `bin_t`；连接、SIGTERM、崩溃重启全部通过；整个运行期间审计日志与内核日志 0 条 AVC 拒绝。**本轮实测推翻的预判**：第一次运行时守护进程装在 `/usr/lib/asterlink/`，标签 `lib_t`，systemd 不切换域，守护进程以 `init_t` 运行、无法连接 API。改装到 `/usr/libexec/asterlink/asterlinkd`（正文 9.1 已改）。
+  - journald：两处各 73 / 64 行日志，没有密码、节点密码、邮箱、令牌或引擎输出（自动扫描）。
+- **偏离计划的地方**（正文已改的在括号里注明）：
+  - 能力边界多了 CAP_SYS_PTRACE（正文 6.1）：没有它无法读取其他用户进程的 `/proc/<pid>/exe`；系统调用过滤拒绝 ptrace 等，只剩这一种用途。
+  - 守护进程安装位置改为 `/usr/libexec/asterlink/`（正文 9.1）。
+  - systemd 验收中，测试附加项 `NetworkNamespacePath=` 让守护进程的网络位于第 2 轮拓扑的服务器命名空间，机器自身网络不动；单元其余部分原样。DNS 机制为静态 resolv.conf；虚拟机里 firewalld 在根命名空间运行，守护进程对它的 D-Bus 放行调用在加固与 SELinux 下成功，但它的规则不作用于测试命名空间（防火墙转发由第 2 轮容器矩阵覆盖）。
+  - 休眠模拟用系统总线（交接书写的是会话 D-Bus；logind 本来就在系统总线上）。
+  - root 调用方不做程序检查（正文 6.2 已补充）。login 的 `app_version` 也必须等于守护进程版本（正文 6.3 已补充）。
+  - `remember`、`autoconnect` 留到第 4 轮。
+- **CI 发现并已修复的产品问题**：修改槽原先在回复写出之后才释放，前端读到 login 的回答立刻发 select_node 时，偶尔得到 `busy`（Linux runner 上稳定复现，Mac 上因时序没出现）。现在先释放修改槽、记好所有者，再回复；回归测试 `TestNextCommandRightAfterAnAnswerIsNotBusy`（背靠背 100 次）。
+- **测试中发现的拓扑问题（不是产品问题）**：守护进程看到的是机器自己的 `/etc/resolv.conf`，静态接管时原子替换它；Linux 3.18 起，替换一个文件会把其他挂载命名空间里挂在它上面的绑定挂载全部摘掉，于是 `ip netns exec` 启动的测试节点失去自己的 resolv.conf、转而查询隧道的 198.18.0.2。测试节点现在通过私有的 /etc 覆盖层启动（`netsim_suite.spawn_private_etc`）。真实服务器上没有这种绑定挂载。
+- **CI 中与本轮代码无关的失败**：无。`8927b59` 上全部 33 项检查为绿（第 1 轮的探针任务按设计跳过）；iOS 任务排队约 40 分钟后通过。
+- **发现但未修改**：`native/core/internal/engine/harness.go`（`asterlink_harness` 标签文件）未经 gofmt 格式化，属于共用 Core，未在本轮改动。
+- **下一轮注意事项**：
+  - 命令行从 `daemon_hello` 取设备 ID、API 地址和渠道组装 login；守护进程会拒绝任何不一致（login_target_mismatch / device_mismatch / version_mismatch）。命令行必须装在 `/usr/bin/asterlink`，非 root 用户才能通过程序检查。
+  - D3 的 `remember`、`autoconnect` 加到 `linuxd.daemonLimits` 与 `Evaluate`；凭据存 `/var/lib/asterlink/unattended/`（0700）。服务单元 `ProtectSystem=true`，/var/lib 可写。
+  - 退出码可直接映射守护进程错误码：unauthorized/peer_rejected/owner_busy → 无权限，version_mismatch → 版本不一致，套接字连不上 → 守护进程不可达。
+  - `scripts/linux/daemon_suite.py` 的拓扑、迷你 API 与 systemd 容器/虚拟机可直接复用；第 4 轮计费闭环换成私有后端时，后端放在服务器命名空间的回环地址上即可（开发渠道允许回环 http）。容器任务约 1.5 分钟，虚拟机约 2.5 分钟。
