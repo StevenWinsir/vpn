@@ -102,6 +102,10 @@ type Server struct {
 	reports  map[int64]apiclient.Counters
 	state    State
 	revision int
+	// expired: the current token's session has passed its absolute lifetime (SESSION_HOURS);
+	// password is the account's password now (SetPassword).
+	expired  bool
+	password string
 }
 
 // New returns a server with a VIP-like account: 1 GiB of quota, a one-hour subscription.
@@ -111,7 +115,7 @@ func New(opts Options) *Server {
 	}
 	now := time.Now().UTC()
 	expires := now.Add(30 * 24 * time.Hour)
-	s := &Server{opts: opts, leases: map[string]*lease{}, byKey: map[string]string{}, reports: map[int64]apiclient.Counters{}}
+	s := &Server{opts: opts, leases: map[string]*lease{}, byKey: map[string]string{}, reports: map[int64]apiclient.Counters{}, password: opts.Password}
 	s.session = apiclient.Session{
 		SubscriptionExpiresAt: &expires, SessionIdleTimeout: 180, SessionID: SessionID, ExpiresAt: now.Add(12 * time.Hour),
 		Reason: "profile_required", RemainingBytes: 1 << 30, TotalBytes: 1 << 30, PlanName: "VIP",
@@ -136,6 +140,26 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc(Path+"/connections/", s.authed(s.release))
 	mux.HandleFunc(Path+"/logout", s.authed(s.logout))
 	return mux
+}
+
+// Expire ends the current token's session as its absolute lifetime would: every later request with
+// it is answered 401 native_session_expired, and its leases end.
+func (s *Server) Expire() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expired = true
+	for _, l := range s.leases {
+		if l.state == apiclient.ConnectionActive {
+			l.state = "expired"
+		}
+	}
+}
+
+// SetPassword changes the account's password (a change on the website).
+func (s *Server) SetPassword(password string) {
+	s.mu.Lock()
+	s.password = password
+	s.mu.Unlock()
 }
 
 // State returns a copy of what the server saw.
@@ -186,7 +210,12 @@ func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		ok := s.token != "" && r.Header.Get("Authorization") == "Bearer "+s.token
+		expired := ok && s.expired
 		s.mu.Unlock()
+		if expired {
+			writeError(w, http.StatusUnauthorized, "native_session_expired")
+			return
+		}
 		if !ok {
 			writeError(w, http.StatusUnauthorized, "native_session_required")
 			return
@@ -218,13 +247,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.state.DeviceIDs = append(s.state.DeviceIDs, in.DeviceID)
 	s.state.Platforms = append(s.state.Platforms, in.Platform)
 	s.state.AppVersions = append(s.state.AppVersions, in.AppVersion)
-	if in.Email != Email || in.Password != s.opts.Password {
+	if in.Email != Email || in.Password != s.password {
 		writeError(w, http.StatusUnauthorized, "invalid_credentials")
 		return
 	}
 	// A new login replaces the previous token, as the server's one-session-per-device rule does.
 	s.tokens++
 	s.token = fmt.Sprintf("T%042d", s.tokens)
+	s.expired = false
 	s.session.ExpiresAt = time.Now().UTC().Add(12 * time.Hour)
 	writeJSON(w, http.StatusOK, apiclient.LoginResponse{Token: s.token, User: apiclient.User{ID: UserID, Email: in.Email, Name: "Linux", Role: "user"},
 		Session: s.sessionLocked()})

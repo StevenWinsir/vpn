@@ -298,7 +298,9 @@
 | `version` | 版本号（不含引擎信息） |
 
 - 退出码稳定且写进文档：成功、参数错误、未登录、无权限（未授权或 owner_busy）、业务拒绝（额度、到期、设备上限等）、网络错误、守护进程不可达、版本不一致，各对应一个固定值，脚本可以据此判断。
+  - （第 4 轮确定）0 成功、1 其他（本机不能连接、服务忙、安装不完整）、2 参数错误、3 未登录、4 无权限、5 业务拒绝、6 网络错误、7 守护进程不可达、8 版本不一致；对照表见 `docs/linux-cli.md` 第 3 节。
 - 所有用户可见文案都纳入 `scripts/test-app-copy.py` 扫描，帮助文本也包括在内。
+- （第 4 轮确定）守护进程自有命令为 `daemon_remember`（仅命令行，`{"on": true}` 只标记本连接下一次成功登录，服务器接受后才保存）、`daemon_autoconnect`、`daemon_diagnose`。任何不带 `--remember` 的成功登录都清除记住的账号。“一次静默重登”对长期在线的服务器明确为：人工登录后的到期总会自动重登；自动登录的会话在 10 分钟内又被结束则不再重登；密码被拒只试一次并清除；只有服务不可达类失败才重试（15 秒起翻倍、最长 5 分钟）。`nodes` 不显示“可用性”（快照元数据没有该字段，目录只列当前套餐可用的线路）。详见 `docs/linux-cli.md` 第 4 节。
 
 ---
 
@@ -677,3 +679,40 @@
   - D3 的 `remember`、`autoconnect` 加到 `linuxd.daemonLimits` 与 `Evaluate`；凭据存 `/var/lib/asterlink/unattended/`（0700）。服务单元 `ProtectSystem=true`，/var/lib 可写。
   - 退出码可直接映射守护进程错误码：unauthorized/peer_rejected/owner_busy → 无权限，version_mismatch → 版本不一致，套接字连不上 → 守护进程不可达。
   - `scripts/linux/daemon_suite.py` 的拓扑、迷你 API 与 systemd 容器/虚拟机可直接复用；第 4 轮计费闭环换成私有后端时，后端放在服务器命名空间的回环地址上即可（开发渠道允许回环 http）。容器任务约 1.5 分钟，虚拟机约 2.5 分钟。
+
+
+### 第 4 轮记录（2026-12-01）
+
+- **分支和 PR**：`worktree-linux-round4-cli`（worktree `.claude/worktrees/linux-round4`，基于 main `ef48811`），PR #126。证据取自 PR 头 `751fcd6` 的 Linux 运行 46645171424（全部 16 个 Linux 任务为绿）的产物 linux-cli、linux-build-x64、linux-build-arm64。
+- **做了什么**：
+  - 命令行 `asterlink`（`native/core/internal/linuxcli`、`cmd/asterlink`）：第 7 节全部命令；登录只接受终端无回显输入或 `--password-stdin`（没有把密码写进参数的选项）；`--json` 只含稳定代码；退出码 0–8；中文错误句子全部取自 messages.go（新增 8 个码）。不链接引擎、会话状态机或守护进程代码，amd64 4.3 MB。设计见 `docs/linux-cli.md`。
+  - 守护进程 D3：`daemon_remember`（仅命令行，只在服务器接受后保存）、`daemon_autoconnect`、`daemon_diagnose`；记住的账号在 `/var/lib/asterlink/unattended/state`（0700/0600，有 systemd-creds 时用主机密钥加密，否则原样存放，读不出时不猜测）；后台任务：到期后一次自动重登并重连同一线路、开机自动连接、只对服务不可达类失败重试。`asterlinkd` 接入并在 READY 之后启动后台任务。
+  - `asterlink-billtest` 支持 Linux（`priv_linux.go`：root 判定、发行版与内核信息）；Linux 工具集纳入 billtest，两种架构都交叉编译并 vet。
+  - 后端测试世界（`backend/internal/api` 的 `TestAndroidBillingWorld`，仅测试代码）新增控制：`session_expire`、`password`、`token_check`（判断候选字符串是否为已签发的客户端令牌，令牌本身不出世界）、`fill`/`unfill`（让成对线路恰好满载，P02）。
+  - 测试：`internal/linuxcli` 单测（真实套接字上的真实守护进程、Manager 与迷你 API；每个退出码；Linux 伪终端无回显）；`internal/linuxd` D3 单测；`scripts/linux/cli_suite.py` 与 `test-native-linux.py` 的 `cli`、`cli-container` 套件；`linux.yml` 新增 `cli` 任务（带 PostgreSQL 的 systemd 容器，约 15 分钟）；`netsim.py` 新增 `post`、`upload`；core 套件新增 `deps.asterlink_*`、`cli.version_output`；文案守卫扫描命令行全部中文、systemd 单元描述和 polkit 文案（121 条，0 问题）。
+- **验收**（CI 替代测试；真机项一律 BLOCKED（无实机））：
+  - L4-01 PASS（CI：真实后端 + 11.1 拓扑）；对接线上测试后端 BLOCKED（无实机），补测 R-06。`asterlink-billtest` 组用户经已安装命令行：登录 → 线路（4 条，输出无服务器地址、端口、口令、UUID）→ 选线 → 连接（网站看到节点侧地址 203.0.113.80，不是服务器 10.200.0.2）→ 经隧道下载 24 MiB、上传 6 MiB → 断开。1× 线路：命令行显示 +6,292,108 上行 / +25,166,363 下行，后端账本同样 +6,292,108 / +25,166,363，计 31,458,471,000 单位 =（上+下）×1000，剩余 4,263,508,825 = floor((总量×1000−已用)/1000)，命令行显示同值；0.5× 线路：+4,194,956 / +16,777,755，计 10,486,355,500 单位 =（上+下）×500——精确整数。流量目标收到的正文与客户端计数只差 HTTP 帧开销（下行 +539、上行 +652 字节，口径同 `docs/windows-billing-acceptance.md` B01-body）。连接期间 `status --json` 显示计数随采样增长。
+  - `asterlink-billtest` 在 Linux 上 PASS（CI，同一拓扑与后端）：B01 两种倍率（8 MiB 上 + 32 MiB 下，1000‰ 计 41,943,930,000 单位、500‰ 计 20,971,965,000 单位，正文偏差 +0.01% / +0.00%），B02 丢失一次真实确认后原样重发、只计一次（6,292,344,000 单位）；全部 25 项通过，11 秒。
+  - L4-02 PASS（CI）。额度：只剩 12 MiB 时连接并下载，连接自行结束（blocked，quota_exhausted，仍保持登录），再 `connect` 退出码 5、`quota_exhausted`，文本“套餐流量已用完，请前往网站续费或升级”；到期：连接中套餐结束，自行断开（subscription_expired），再连接退出码 5；P01：另两台设备在线时连接退出码 5 `device_limit`、账号仍登录，一台离开后连接成功；P03：服务器 pair-b 在本设备下被停用，1 秒内本设备在 pair-a 上重新持有租约，状态为已连接；P02：线路恰好满载时连接退出码 5 `group_full`，文本“该线路当前已满……”。与 Windows 验收文档的表现一致（设备上限保持登录、重新分配显示进度而不是要求重新连接）。真实线路的同项见补测 R-06。
+  - L4-03 PASS（CI）。`login --remember` 后状态文件 root:root、目录 0700、文件 0600，保护方式 `systemd-creds`（加固后的服务内用主机密钥加密），文件中找不到密码。服务器让会话到期：6 秒后守护进程自动登录 1 次并重新连接同一线路；自动会话立即再次到期：20 秒内 0 次登录，状态显示 native_session_expired，账号仍记住；人工重新登录后改掉网站密码再到期：30 秒内恰好 1 次登录尝试，记住的账号被清除，状态显示 credentials_refused。
+  - L4-04 PASS（CI）；真实整机重启 BLOCKED（无实机），补测 R-05。开启开机自动连接后 `systemctl restart asterlinkd`（停止再启动，等同开机）：1 秒内以常驻会话连上上次线路 JP-Direct-01，登录 1 次，流量经节点；关闭后再重启：15 秒后仍未登录（0 次登录），账号仍记住；`asterlink logout` 后状态文件删除。
+  - L4-05 PASS（CI）。整个运行期间每 0.2 秒扫描一次所有进程的参数和环境变量以及 `ps -eo args`（465 次）、守护进程日志 187 行、命令行输出 99 份：没有任何密码；令牌形状的候选字符串交给后端比对其签发的 13 个客户端令牌：0 个命中（本次运行未扫到任何候选字符串）。说明：验收工具 asterlink-billtest 按设计从环境变量取测试账号，扫描时跳过它的进程。
+  - L4-06 PASS。单测 `TestExitCodes` 从真实情形逐一覆盖 0–8 全部退出码，并要求 `--json` 失败输出恰为 ok/code/exit 三个字段；CI 在真实机器上覆盖 0、2（未知命令、不存在的密码选项、空密码、无终端）、3、4（非组用户）、5、6（服务不可达）、7（守护进程未运行）、8（旧版本命令行）。
+  - 构建：asterlinkd amd64 45,953,186 字节，命令行 4,292,770 字节（arm64 4,063,394），都是静态 ELF、CGO 关闭、已去符号；命令行发布审计零残留，不需要基线。
+- **偏离计划的地方**（正文已改的在括号里注明）：
+  - 退出码、守护进程命令名和“一次静默重登”对服务器的具体口径（第 7 节已补充）：自动会话在 10 分钟内又被结束才不再重登，正常 12 小时到期每次都会重登；只有服务不可达类失败重试。
+  - 任何不带 `--remember` 的成功登录（包括 GUI）都会清除记住的账号，防止到期后登回被替换的账号。
+  - `nodes` 不显示“可用性”：快照元数据里没有这个字段，目录只列出当前套餐能用的线路（第 7 节已补充）。
+  - CI 的后端是 `backend/internal/api` 的计费测试世界（真实路由与 PostgreSQL，以测试二进制在容器内运行），不是部署形态的后端进程；交接书写的“私有后端”按此实现。
+  - systemd-creds 只用主机密钥，不用 TPM（服务的设备策略不开放 TPM）。
+- **CI 发现并已修复的产品问题**：
+  - 后台任务原先只靠每秒采样判断“有会话”，登录后一秒内就被结束的会话会被漏掉，于是不会自动重登（CI 中人工重登后立即到期的场景稳定复现，Mac 上的单测因 20 ms 采样没出现）。改为在登录和连接成功时就记下会话及 Core 代次；`TestRearmedThenRefusedPassword` 用产品的 1 秒间隔复现并回归。
+  - `connect` 在额度用完或套餐到期后原先返回后续的 `node_unavailable`；改为先报账户自己的原因（与 Windows 连接页一致）。
+  - systemd-creds 子进程继承了 `NOTIFY_SOCKET`，systemd 记录“来自其他 PID 的通知被拒绝”；现在不再传给子进程。
+- **测试中的问题（不是产品问题）**：伪终端测试的主端是阻塞 fd，读超时无效、测试挂起（也使 Windows 工作流的 Linux 原生 Core 测试超时）；改为非阻塞 fd。
+- **CI 中与本轮代码无关的失败**：Windows `asterlink-throughput` 的 TestMeasureOnLoopback 在 `751fcd6` 上再次首字节超时（第 1 轮已记录的计时问题），只重跑该任务。
+- **下一轮注意事项**：
+  - 第 5 轮打包：`/usr/bin/asterlink` 与 `/usr/libexec/asterlink/asterlinkd` 版本必须相同（版本门）；卸载并清除数据时删除 `/var/lib/asterlink`（含 `unattended/`）；升级时守护进程重启，只有开启开机自动连接的机器会自动恢复连接（L5-01 据此验收）。
+  - Ubuntu 22.04（systemd 249）、Rocky 8（239）没有 systemd-creds，记住的账号以 `file` 方式保存；第 5 轮发行版矩阵应在这些系统上看到状态显示“已开启（仅 root 可读）”。
+  - `scripts/linux/cli_suite.py` 的后端世界、PostgreSQL 容器镜像和拓扑可直接复用于第 5 轮的升级/卸载验收。
+

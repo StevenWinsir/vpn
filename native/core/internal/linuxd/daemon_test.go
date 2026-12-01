@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -53,6 +54,11 @@ type world struct {
 	peers   chan Peer
 	polkit  *stubPolkit
 	logs    *syncBuffer
+	// offline makes the API look unreachable (connections closed without an answer).
+	offline atomic.Bool
+	// offlineLogin makes only the login endpoint unreachable.
+	offlineLogin atomic.Bool
+	layout       Layout
 }
 
 type syncBuffer struct {
@@ -69,7 +75,7 @@ func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return 
 
 const testGroup = 977
 
-func newWorld(t *testing.T, opts testapi.Options) *world {
+func newWorld(t *testing.T, opts testapi.Options, configure ...func(*Config)) *world {
 	t.Helper()
 	opts.Password = testPassword
 	opts.Proxy = testapi.Proxy{Server: "192.0.2.10", Port: 8388, Cipher: "aes-256-gcm", Password: "node-secret-1234"}
@@ -77,14 +83,24 @@ func newWorld(t *testing.T, opts testapi.Options) *world {
 		opts.ReportInterval = 1
 	}
 	api := testapi.New(opts)
-	server := httptest.NewServer(api.Handler())
+	var w *world
+	handler := api.Handler()
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if w != nil && (w.offline.Load() || (w.offlineLogin.Load() && strings.HasSuffix(r.URL.Path, "/login"))) {
+			if conn, _, err := rw.(http.Hijacker).Hijack(); err == nil {
+				conn.Close()
+			}
+			return
+		}
+		handler.ServeHTTP(rw, r)
+	}))
 	t.Cleanup(server.Close)
 	dir, err := os.MkdirTemp("/tmp", "ald") // short: a socket path is limited to about 100 bytes
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	w := &world{t: t, api: api, engine: &fakeEngine{}, peers: make(chan Peer, 16), polkit: &stubPolkit{}, logs: &syncBuffer{}}
+	w = &world{t: t, api: api, engine: &fakeEngine{}, peers: make(chan Peer, 16), polkit: &stubPolkit{}, logs: &syncBuffer{}}
 	w.build = Build{Version: "1.2.3", APIBase: server.URL + testapi.Path, Channel: "development"}
 	w.manager = managed.New(managed.Options{CoreVersion: "1.2.3", Engine: w.engine, BackoffMin: 5 * time.Millisecond,
 		BackoffMax: 20 * time.Millisecond, MonitorInterval: 20 * time.Millisecond, SettleTimeout: 3 * time.Second})
@@ -94,11 +110,12 @@ func newWorld(t *testing.T, opts testapi.Options) *world {
 		t.Fatal(err)
 	}
 	w.sock = layout.Socket()
+	w.layout = layout
 	ln, err := Listen(w.sock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.daemon = New(Config{
+	cfg := Config{
 		Build: w.build, Layout: layout, DeviceID: testDevice, Info: ipc.BuildInfo{CoreVersion: "1.2.3"},
 		Core: NewManagedCore(w.manager), Log: NewLogger(w.logs),
 		PeerOf: func(*net.UnixConn) (Peer, error) {
@@ -112,7 +129,11 @@ func newWorld(t *testing.T, opts testapi.Options) *world {
 		Authorize: func(ctx context.Context, p Peer) PeerVerdict {
 			return AuthorizePeer(ctx, p, layout, testGroup, true, w.polkit)
 		},
-	})
+	}
+	for _, change := range configure {
+		change(&cfg)
+	}
+	w.daemon = New(cfg)
 	served := make(chan error, 1)
 	go func() { served <- w.daemon.Serve(ln) }()
 	t.Cleanup(func() {

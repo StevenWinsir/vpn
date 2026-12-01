@@ -21,7 +21,7 @@
 
 - 安装位置 `/usr/libexec/asterlink/asterlinkd`（交接书原定 `/usr/lib/asterlink/`）。SELinux 系统上 `/usr/lib` 下的文件标签为 `lib_t`，systemd 执行它时不切换域，守护进程会以 `init_t` 运行并被拒绝访问网络（第 3 轮 Rocky 9 实测）；`/usr/libexec` 下为 `bin_t`，进入普通的 `unconfined_service_t`。不提供自定义 SELinux 策略。
 
-- `Type=notify`：目录、设备 ID、启动恢复和套接字都就绪后才发 `READY=1`（状态文本 `idle`），`systemctl start` 此时才返回。开机只启动，不登录也不连接。
+- `Type=notify`：目录、设备 ID、启动恢复和套接字都就绪后才发 `READY=1`（状态文本 `idle`），`systemctl start` 此时才返回。开机只启动，不登录也不连接；只有用户记住了账号并开启开机自动连接（D3，第 4 轮）时，就绪之后由后台任务登录并连接上次线路（`docs/linux-cli.md` 4.3）。
 - 启动：建 `/var/lib/asterlink`（0755）、`/run/asterlink`（0755）；清空并重建 Core 私有目录 `/var/lib/asterlink/core`（0700，引擎每次运行的工作目录经 `TMPDIR` 放在这里）；读取或首次生成设备 ID；执行一次 `engine.RecoverNetwork()`。
 - 停止（SIGTERM/SIGINT）：先恢复系统 DNS，再在 12 秒预算内结束会话（数据通路关闭、最后一批用量上报、租约释放、登出），最后再执行一次网络恢复。单元的 `TimeoutStopSec=30` 留出余量；`KillMode=mixed` 只给主进程发 SIGTERM，不打断恢复过程中运行的 `resolvectl`/`nmcli`/`firewall-cmd`。
 - 崩溃：`Restart=on-failure`、`RestartSec=2`，120 秒内最多 10 次。`ExecStopPost=asterlinkd --recover-network` 在每次停止和崩溃后执行，新进程启动时再执行一次。内存中的会话随崩溃丢失，用户需要重新登录（与 Windows `worker_exited` 一致）；被杀死的会话来不及登出，它的在线租约在服务器端按租约时长过期（与其他平台 kill -9 同口径）。
@@ -48,7 +48,8 @@
 
 - Core 命令先经 `ipc.DecodeRequest`（Core 自己的严格解码器）检查，再原样交给 `ipc.HandleOne`；不存在第二套解码规则。
 - `login`：`api_base`、`channel` 必须等于构建时经 ldflags 编入的值（来自 `apps/linux/.env` 的 `API_BASE_URL`、`APP_ENV`），否则 `login_target_mismatch`；`device_id` 必须等于机器级设备 ID，否则 `device_mismatch`；`app_version` 必须等于守护进程版本，否则 `version_mismatch`。被拒绝的登录不会到达 API。
-- 守护进程自有命令：`daemon_hello`（`app_version`、`client`=cli/gui）、`daemon_status`（无载荷）。两者返回守护进程版本、协议版本、渠道、API 地址、设备 ID、会话模式（none/held/resident）、所有者 uid、调用方 uid 与角色；不含任何会话内容。
+- 守护进程自有命令：`daemon_hello`（`app_version`、`client`=cli/gui）、`daemon_status`（无载荷）。两者返回守护进程版本、协议版本、渠道、API 地址、设备 ID、会话模式（none/held/resident）、所有者 uid、调用方 uid 与角色，以及无人值守状态（第 4 轮，见 `docs/linux-cli.md` 4.1）；不含任何会话内容。
+- 第 4 轮新增：`daemon_remember {"on": bool}`（仅命令行）、`daemon_autoconnect {"on": bool}`、`daemon_diagnose`（无载荷，只读本机检查）。规则见 `docs/linux-cli.md` 第 4 节。
 - Core 的 `shutdown` 在这里只表示“前端结束自己的连接”，永不停止守护进程。
 
 ### 3.3 所有权与并发（D5、6.4）
@@ -86,11 +87,11 @@ systemd 239（RHEL 8）不认识 `ProtectKernelLogs`（244）、`ProtectClock`�
 | `/var/lib/asterlink/network-recovery.json` 等 | 网络恢复记录（第 2 轮） | root 0600 |
 | `/var/lib/asterlink/core/` | Core 私有工作目录，每次启动清空 | root 0700 |
 | `/run/asterlink/control.sock` | 控制套接字 | 0666，目录 0755 |
-| `/var/lib/asterlink/unattended/` | D3 的凭据与上次线路（第 4 轮） | 0700 / 0600 |
+| `/var/lib/asterlink/unattended/state` | D3 记住的账号、开机自动连接、上次线路（第 4 轮）；有 systemd-creds 时用主机密钥加密，否则原样存放；格式见 `docs/linux-cli.md` 4.1 | 目录 0700 / 文件 0600 |
 
 ## 7. 错误码
 
-新增于 `messages.go`（中文文案只在那里）：`unauthorized`、`peer_rejected`、`owner_busy`、`busy`、`version_mismatch`、`login_target_mismatch`、`device_mismatch`、`connection_limit`。另有协议错误 `hello_required`（首帧不是 daemon_hello，英文说明，前端实现错误才会出现）。
+新增于 `messages.go`（中文文案只在那里）：`unauthorized`、`peer_rejected`、`owner_busy`、`busy`、`version_mismatch`、`login_target_mismatch`、`device_mismatch`、`connection_limit`。第 4 轮另加（命令行与无人值守）：`daemon_unreachable`、`usage`、`password_required`、`no_terminal`、`node_not_found`、`remember_required`、`credentials_refused`、`unattended_damaged`。另有协议错误 `hello_required`（首帧不是 daemon_hello，英文说明，前端实现错误才会出现）。
 
 ## 8. 验证方式与边界
 

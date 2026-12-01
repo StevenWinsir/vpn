@@ -30,6 +30,10 @@ import (
 // ASTERLINK_ANDROID_BILLING_WORLD, and it only ever listens on 127.0.0.1 (the emulator reaches
 // it through `adb reverse`).
 //
+// Since Linux round 4 it is also the world of scripts/test-native-linux.py --suite cli (inside the
+// server namespace of the Linux topology; the node host is the topology's node address), which adds
+// two controls: session_expire (the client sessions reach their absolute end) and password.
+//
 // The lines point at the suite's controlled test node (cmd/asterlink-testnode: pinned Mihomo
 // as Shadowsocks and VLESS servers on the host loopback, reached from the emulator at
 // ASTERLINK_ANDROID_NODE_HOST, normally 10.0.2.2). With ASTERLINK_NODEAGENT_BIN it also runs
@@ -273,6 +277,10 @@ func TestAndroidBillingWorld(t *testing.T) {
 			Remaining int64  `json:"remaining_bytes"`
 			Offline   bool   `json:"offline"`
 			Count     int    `json:"count"`
+			Password  string `json:"password"`
+			// Candidates: strings a scanner found (journal, process list); token_check says whether any is
+			// a client token this world issued, without a token ever leaving the world.
+			Candidates []string `json:"candidates"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		answer := func(v any) {
@@ -318,6 +326,40 @@ func TestAndroidBillingWorld(t *testing.T) {
 				return
 			}
 			answer(map[string]any{"order_id": order.ID, "plan_id": order.PlanID, "amount_cents": order.AmountCents, "traffic_add_bytes": order.UpgradeTrafficBytes})
+		case "session_expire": // Linux round 4 (L4-03): the user's client sessions reach their absolute end (SESSION_HOURS)
+			user, ok := users[in.User]
+			if !ok {
+				http.Error(w, "unknown user", 400)
+				return
+			}
+			ended := db.Model(&model.NativeSession{}).Where("user_id = ? AND revoked_at IS NULL AND expires_at > ?", user.ID, time.Now().UTC()).
+				Update("expires_at", time.Now().Add(-time.Second).UTC())
+			answer(map[string]any{"sessions": ended.RowsAffected})
+		case "password": // Linux round 4 (L4-03): the password is changed on the website (sessions stay as they are)
+			user, ok := users[in.User]
+			if !ok || len(in.Password) < 8 {
+				http.Error(w, "unknown user or short password", 400)
+				return
+			}
+			hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.MinCost)
+			if err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+			db.Model(&model.User{}).Where("id = ?", user.ID).Update("password_hash", string(hash))
+			w.WriteHeader(http.StatusNoContent)
+		case "token_check": // Linux round 4 (L4-05)
+			hashes := make([]string, 0, len(in.Candidates))
+			for _, c := range in.Candidates {
+				hashes = append(hashes, refreshHash(c))
+			}
+			var found int64
+			if len(hashes) > 0 {
+				db.Model(&model.NativeSession{}).Where("token_hash IN ?", hashes).Count(&found)
+			}
+			var issued int64
+			db.Model(&model.NativeSession{}).Count(&issued)
+			answer(map[string]any{"checked": len(hashes), "tokens": found, "issued": issued})
 		case "quota": // only this much of the plan is left
 			var sub model.Subscription
 			if db.First(&sub, "id = ?", subs[in.User]).Error != nil {

@@ -83,6 +83,11 @@ type Decision struct {
 	Mutating bool
 	// Hello is the decoded daemon_hello payload.
 	Hello *Hello
+	// Toggle is the decoded {"on": bool} of daemon_remember and daemon_autoconnect.
+	Toggle *bool
+	// Login is the decoded login payload (kept only for the length of the command: D3 remembers it
+	// after the server accepted it, when the connection asked for that).
+	Login *loginPayload
 	// Err refuses the frame; Request still carries what was decoded (request_id, generation).
 	Err *ipc.Error
 }
@@ -135,10 +140,19 @@ func Evaluate(frame []byte, build Build, deviceID string) Decision {
 				return d
 			}
 			d.Hello = &hello
-		case CmdDaemonStatus:
+		case CmdDaemonStatus, CmdDaemonDiagnose:
 			if !strictDecode(request.Payload, &struct{}{}) {
-				d.Err = &ipc.Error{Code: ipc.CodeInvalidRequest, Message: "daemon_status takes no payload"}
+				d.Err = &ipc.Error{Code: ipc.CodeInvalidRequest, Message: request.Command + " takes no payload"}
 			}
+		case CmdDaemonRemember, CmdDaemonAutoconnect:
+			var toggle struct {
+				On *bool `json:"on"`
+			}
+			if !strictDecode(request.Payload, &toggle) || toggle.On == nil {
+				d.Err = &ipc.Error{Code: ipc.CodeInvalidRequest, Message: request.Command + ` needs {"on": true|false}`}
+				return d
+			}
+			d.Toggle = toggle.On
 		}
 		return d
 	}
@@ -152,6 +166,7 @@ func Evaluate(frame []byte, build Build, deviceID string) Decision {
 			d.Err = &ipc.Error{Code: ipc.CodeInvalidRequest, Message: "malformed login payload"}
 			return d
 		}
+		d.Login = &in
 		switch {
 		case in.APIBase != build.APIBase || in.Channel != build.Channel:
 			d.Err = failure(CodeLoginTargetMismatch)

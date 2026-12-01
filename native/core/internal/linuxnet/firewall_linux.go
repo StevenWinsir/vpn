@@ -55,6 +55,26 @@ func (s *Store) dropFirewall(device string, change FirewallChange) error {
 	})
 }
 
+// Firewalls names the firewall front ends active on this host, for `asterlink diagnose` only (the
+// allowance itself decides per mechanism when connecting).
+func Firewalls() []string {
+	var out []string
+	if HasTool("firewall-cmd") && firewalldRunning() {
+		out = append(out, "firewalld")
+	}
+	if HasTool("ufw") {
+		if status, err := Run("ufw", "status"); err == nil && strings.Contains(status, "Status: active") {
+			out = append(out, "ufw")
+		}
+	}
+	if HasTool("iptables") {
+		if version, err := Run("iptables", "-V"); err == nil && IptablesBackend(version) == "legacy" {
+			out = append(out, "iptables-legacy")
+		}
+	}
+	return out
+}
+
 // --- firewalld ------------------------------------------------------------------------------
 
 func firewalldRunning() bool {

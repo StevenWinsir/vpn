@@ -30,6 +30,14 @@ Implemented suites (round 1):
     as a privileged throw-away container and runs the systemd suite inside it (--machine container)
   selinux-vm (round 3; Linux runner with QEMU): boots a Rocky Linux 9 cloud image (SELinux enforcing) in a throw-away
     virtual machine and runs the systemd suite inside it (--machine vm)
+  cli (round 4; root INSIDE the throw-away systemd machine, see scripts/linux/cli_suite.py)
+    * the asterlink command line and the server loop against the REAL backend (the billing world of backend/internal/api on
+      a private PostgreSQL): login, lines, connect, traffic, disconnect with an exact ledger at 1x and 0.5x (L4-01); quota,
+      plan end, device limit, full line, reassignment (L4-02); remembered account, one automatic sign-in, a refused password
+      never retried (L4-03); connect at start across a daemon restart (L4-04); no password or token anywhere (L4-05); the
+      exit codes (L4-06); asterlink-billtest B01/B02 on Linux
+  cli-container (round 4; Linux runner with Docker): builds the tools and the backend world, boots the systemd image with
+    PostgreSQL as a privileged throw-away container and runs the cli suite inside it
   probe (Linux only, root and --allow-network-changes; CI runners only)
     * builds a throw-away namespace topology (an 'internet' namespace with the controlled node, a traffic sink and
       an on-link 'router' resolver; a 'server' namespace whose only interface leads there) and runs
@@ -59,6 +67,7 @@ import native_env  # noqa: E402
 sys.path.insert(0, str(ROOT / 'scripts' / 'linux'))
 import netsim_suite  # noqa: E402
 import daemon_suite  # noqa: E402
+import cli_suite  # noqa: E402
 
 EXIT_PASS, EXIT_FAIL, EXIT_BLOCKED = 0, 1, 3
 results = []
@@ -206,6 +215,13 @@ def run_core(args):
         linked = [p for p in linux_native.TEST_ONLY_PACKAGES if p in deps.stdout.split()]
         record('deps.asterlinkd_%s' % arch, deps.returncode == 0 and not linked and 'asterlink/core/internal/engine' in deps.stdout.split(),
                'asterlinkd links the engine in-process and no test-only package' if not linked else 'links %s' % linked)
+        cli = go_run(['list', '-deps', './cmd/asterlink'], arch)
+        heavy = [p for p in linux_native.TEST_ONLY_PACKAGES + ('asterlink/core/internal/engine', 'asterlink/core/internal/managed',
+                                                              'asterlink/core/internal/meter', 'asterlink/core/internal/linuxd')
+                 if p in cli.stdout.split()]
+        record('deps.asterlink_%s' % arch, cli.returncode == 0 and not heavy and 'asterlink/core/internal/linuxcli' in cli.stdout.split(),
+               'the command line is a remote control: no engine, no session state machine, no daemon code, no test-only package'
+               if not heavy else 'links %s' % heavy)
     for arch in linux_native.ARCHES:
         vet = go_run(['vet', './...'], arch)
         record('vet.linux_%s' % arch, vet.returncode == 0, 'go vet ./... for linux/%s' % arch if vet.returncode == 0 else vet.stderr[-1500:])
@@ -217,6 +233,13 @@ def run_core(args):
         printed = version.stdout.strip()
         record('core.version_output', version.returncode == 0 and printed == '0.0.0-ci',
                'native %s run of asterlinkd --version printed %r (version only, no engine revision)' % (arch, printed))
+        cli = out / arch / 'public' / 'asterlink'
+        printed = subprocess.run([str(cli), 'version'], capture_output=True, text=True)
+        unreachable = subprocess.run([str(cli), 'status', '--json'], capture_output=True, text=True)
+        record('cli.version_output', printed.returncode == 0 and printed.stdout.strip() == 'AsterLink 0.0.0-ci'
+               and unreachable.returncode == 7 and '"daemon_unreachable"' in unreachable.stdout,
+               'native %s run: `asterlink version` printed %r; with no daemon `asterlink status --json` exited %d with %s' % (
+                   arch, printed.stdout.strip(), unreachable.returncode, unreachable.stdout.strip()))
         refused = subprocess.run([str(daemon)], capture_output=True, text=True) if os.geteuid() != 0 else None
         if refused is not None:
             record('daemon.refuses_non_root', refused.returncode == 1 and 'must run as root' in refused.stderr,
@@ -225,11 +248,13 @@ def run_core(args):
         record('probe.unit_tests', tests.returncode == 0, 'DNS encode/parse, snapshot diff, variants' if tests.returncode == 0 else tests.stdout[-1200:])
         packages = ['./internal/linuxnet', './internal/network', './internal/engine', './internal/managed', './mobile',
                     './cmd/asterlink-tuntest', './cmd/asterlink-throughput', './cmd/asterlink-linuxnet',
-                    './internal/linuxd', './internal/testapi', './cmd/asterlinkd', './cmd/asterlink-daemontest']
+                    './internal/linuxd', './internal/testapi', './cmd/asterlinkd', './cmd/asterlink-daemontest',
+                    './internal/linuxcli', './cmd/asterlink', './cmd/asterlink-billtest']
         tests = subprocess.run(['go', 'test', '-count=1'] + packages, cwd=linux_native.CORE, capture_output=True, text=True)
         record('platform.unit_tests', tests.returncode == 0,
-               'Linux platform layer and daemon unit tests (unprivileged: netlink reads, bound dial, resolver decisions, file capture, '
-               'kernel peer credentials, daemon policy over a real socket) %s' % ' '.join(packages)
+               'Linux platform layer, daemon and command-line unit tests (unprivileged: netlink reads, bound dial, resolver decisions, '
+               'file capture, kernel peer credentials, daemon policy over a real socket, unattended sign-in, exit codes, no-echo '
+               'password prompt on a pseudo-terminal) %s' % ' '.join(packages)
                if tests.returncode == 0 else (tests.stdout + tests.stderr)[-1500:])
     else:
         record('core.version_output', False, 'needs a Linux host of the built architecture (this is %s/%s); CI runs it' % (sys.platform, platform.machine()), status='BLOCKED')
@@ -539,6 +564,10 @@ RUN systemctl mask getty.target console-getty.service systemd-firstboot.service 
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
 """
+# Round 4: the same machine with PostgreSQL for the backend world (its packaged cluster stays off; the suite runs its own).
+CLI_IMAGE = 'asterlink-systemd-pg:ubuntu-24.04'
+CLI_DOCKERFILE = SYSTEMD_DOCKERFILE.replace('passwd >/dev/null', 'passwd postgresql >/dev/null').replace(
+    'console-getty.service systemd-firstboot.service', 'console-getty.service systemd-firstboot.service postgresql.service')
 
 
 def hand_back_tree(out: Path):
@@ -556,23 +585,30 @@ def import_results(path: Path, prefix, image):
     return True
 
 
-def run_systemd_container(args):
+def run_systemd_container(args, suite='systemd'):
     """L3-02..L3-05: the systemd suite inside a privileged Ubuntu 24.04 container booted with systemd as PID 1. The container is
-    the throw-away machine; the runner's own systemd and network are never touched."""
+    the throw-away machine; the runner's own systemd and network are never touched. Round 4 runs the cli suite the same way, in
+    an image that also has PostgreSQL."""
+    label = 'systemd-container' if suite == 'systemd' else 'cli-container'
     if not shutil.which('docker') or not sys.platform.startswith('linux'):
-        record('systemd-container', False, 'needs a Linux runner with Docker', status='BLOCKED')
+        record(label, False, 'needs a Linux runner with Docker', status='BLOCKED')
         return
-    out = Path(args.out or 'artifacts/native-linux/systemd-container').resolve()
+    out = Path(args.out or 'artifacts/native-linux/' + label).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    tools = daemon_suite.build_tools(out, host_arch(), linux_native)
-    built = subprocess.run(['docker', 'build', '-q', '-t', SYSTEMD_IMAGE, '-'], input=SYSTEMD_DOCKERFILE, capture_output=True, text=True, timeout=900)
+    try:
+        tools = (daemon_suite if suite == 'systemd' else cli_suite).build_tools(out, host_arch(), linux_native)
+    except RuntimeError as error:
+        record(label + '.build', False, str(error)[-1500:])
+        return
+    image, dockerfile = (SYSTEMD_IMAGE, SYSTEMD_DOCKERFILE) if suite == 'systemd' else (CLI_IMAGE, CLI_DOCKERFILE)
+    built = subprocess.run(['docker', 'build', '-q', '-t', image, '-'], input=dockerfile, capture_output=True, text=True, timeout=900)
     if built.returncode != 0:
-        record('systemd-container.image', False, built.stderr[-1500:])
+        record(label + '.image', False, built.stderr[-1500:])
         return
     name = 'asterlink-systemd-%d' % os.getpid()
     subprocess.run(['docker', 'rm', '-f', name], capture_output=True)
     run = subprocess.run(['docker', 'run', '-d', '--name', name, '--privileged', '--cgroupns=private', '--tmpfs', '/run', '--tmpfs', '/run/lock',
-                          '-v', '%s:/src:ro' % ROOT, '-v', '%s:/tools:ro' % tools, '-v', '%s:/out' % out, SYSTEMD_IMAGE],
+                          '-v', '%s:/src:ro' % ROOT, '-v', '%s:/tools:ro' % tools, '-v', '%s:/out' % out, image],
                          capture_output=True, text=True)
     if run.returncode != 0:
         record('systemd-container.boot', False, run.stderr[-1500:])
@@ -586,16 +622,16 @@ def run_systemd_container(args):
                 break
             time.sleep(1)
         failed = subprocess.run(['docker', 'exec', name, 'systemctl', '--failed', '--no-legend', '--plain'], capture_output=True, text=True).stdout.strip()
-        record('systemd-container.boot', state in ('running', 'degraded'), 'Ubuntu 24.04 container booted with systemd as PID 1 in %.0f s: %s%s' % (
+        record(label + '.boot', state in ('running', 'degraded'), 'Ubuntu 24.04 container booted with systemd as PID 1 in %.0f s: %s%s' % (
             time.time() - began, state, ' (failed units: %s)' % failed.replace('\n', '; ') if failed else ''))
         if state not in ('running', 'degraded'):
             return
-        script = ('PYTHONDONTWRITEBYTECODE=1 python3 /src/scripts/test-native-linux.py --suite systemd --machine container --tools /tools '
-                  '--allow-network-changes --out /out/run --report /out/inner-results.json')
-        inner = subprocess.run(['docker', 'exec', name, 'bash', '-c', script], capture_output=True, text=True, timeout=2400)
+        script = ('PYTHONDONTWRITEBYTECODE=1 python3 /src/scripts/test-native-linux.py --suite %s --machine container --tools /tools '
+                  '--allow-network-changes --out /out/run --report /out/inner-results.json' % suite)
+        inner = subprocess.run(['docker', 'exec', name, 'bash', '-c', script], capture_output=True, text=True, timeout=3600)
         (out / 'container.log').write_text(inner.stdout + inner.stderr)
-        if not import_results(out / 'inner-results.json', 'systemd', 'ubuntu-24.04'):
-            record('systemd-container.suite', False, 'no results (exit %d): %s' % (inner.returncode, (inner.stdout + inner.stderr)[-1500:]))
+        if not import_results(out / 'inner-results.json', suite, 'ubuntu-24.04'):
+            record(label + '.suite', False, 'no results (exit %d): %s' % (inner.returncode, (inner.stdout + inner.stderr)[-1500:]))
     finally:
         journal = subprocess.run(['docker', 'exec', name, 'journalctl', '-b', '--no-pager', '-o', 'short-precise'], capture_output=True, text=True)
         (out / 'machine-journal.txt').write_text(journal.stdout)
@@ -695,7 +731,7 @@ def run_selinux_vm(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--suite', action='append', choices=['foundation', 'core', 'probe', 'netsim', 'dns', 'container', 'systemd',
-                                                             'systemd-container', 'selinux-vm'], required=True)
+                                                             'systemd-container', 'selinux-vm', 'cli', 'cli-container'], required=True)
     parser.add_argument('--out', help='output directory for build products / probe reports')
     parser.add_argument('--allow-network-changes', action='store_true', help='probe/netsim/dns: allowed to build throw-away namespaces')
     parser.add_argument('--report', help='write the results as JSON here')
@@ -713,8 +749,9 @@ def main():
          'netsim': lambda: netsim_suite.run_netsim(args, record, linux_native, host_arch),
          'dns': lambda: netsim_suite.run_dns(args, record, linux_native, host_arch),
          'container': lambda: run_container(args), 'systemd': lambda: daemon_suite.run_systemd(args, record),
-         'systemd-container': lambda: run_systemd_container(args), 'selinux-vm': lambda: run_selinux_vm(args)}[suite]()
-        if suite in ('netsim', 'dns', 'container', 'systemd') and args.out:
+         'systemd-container': lambda: run_systemd_container(args), 'selinux-vm': lambda: run_selinux_vm(args),
+         'cli': lambda: cli_suite.run_cli(args, record), 'cli-container': lambda: run_systemd_container(args, 'cli')}[suite]()
+        if suite in ('netsim', 'dns', 'container', 'systemd', 'cli') and args.out:
             hand_back(Path(args.out).resolve())
     if args.report:
         report = Path(args.report)
