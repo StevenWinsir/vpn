@@ -20,6 +20,22 @@ var (
 	ErrTunnelFailed = errors.New("tunnel did not start")
 	// ErrTunnelUnhealthy: the tunnel exists but forwarding through the node failed.
 	ErrTunnelUnhealthy = errors.New("tunnel does not forward")
+
+	// Linux preflight refusals (handoff_linux.md 5.2): each reason has its own code.
+	// ErrTunPermission: the process lacks CAP_NET_ADMIN/CAP_NET_RAW or may not open the TUN device.
+	ErrTunPermission = errors.New("missing network privileges")
+	// ErrTunDevice: the kernel offers no TUN device (/dev/net/tun).
+	ErrTunDevice = errors.New("no tun device")
+	// ErrOSUnsupported: the kernel is older than the supported floor.
+	ErrOSUnsupported = errors.New("operating system too old")
+	// ErrFirewallUnavailable: nf_tables does not answer, so the guard cannot exist.
+	ErrFirewallUnavailable = errors.New("nf_tables unavailable")
+	// ErrTunBusy: the Core's TUN device already exists (another AsterLink tunnel is running).
+	ErrTunBusy = errors.New("tunnel device already in use")
+	// ErrNetworkRestore: a previous session's changes could not be put back (damaged record or backup).
+	ErrNetworkRestore = errors.New("previous network changes could not be restored")
+	// ErrDNSUnsupported: the system resolver's manager cannot be driven.
+	ErrDNSUnsupported = errors.New("system resolver cannot be configured")
 )
 
 // engineCode maps an engine failure to its stable IPC error code.
@@ -33,6 +49,20 @@ func engineCode(err error) string {
 		return "no_network"
 	case errors.Is(err, ErrTunnelUnhealthy):
 		return "tunnel_unhealthy"
+	case errors.Is(err, ErrTunPermission):
+		return "tun_permission"
+	case errors.Is(err, ErrTunDevice):
+		return "tun_device_missing"
+	case errors.Is(err, ErrOSUnsupported):
+		return "os_unsupported"
+	case errors.Is(err, ErrFirewallUnavailable):
+		return "firewall_unavailable"
+	case errors.Is(err, ErrTunBusy):
+		return "tun_in_use"
+	case errors.Is(err, ErrNetworkRestore):
+		return "network_restore_failed"
+	case errors.Is(err, ErrDNSUnsupported):
+		return "dns_unsupported"
 	default:
 		return "tunnel_failed"
 	}

@@ -1,4 +1,4 @@
-//go:build !windows && !android && !ios
+//go:build darwin && !ios
 
 package engine
 

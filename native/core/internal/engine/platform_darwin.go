@@ -1,18 +1,18 @@
-//go:build !windows && !android && !ios
+//go:build darwin && !ios
 
 package engine
 
 import (
 	"context"
 	"net"
-	"runtime"
 	"strings"
 
 	"asterlink/core/internal/network"
 )
 
-// platformSupported: only macOS has a TUN implementation off Windows.
-func platformSupported() bool { return runtime.GOOS == "darwin" }
+// platformSupported: macOS (the Helper's Core). Linux has its own platform file
+// (platform_linux.go); before handoff_linux.md round 2 this file was shared with Linux.
+func platformSupported() bool { return true }
 
 // preflightPlatform has nothing to add on macOS: root is the Helper's concern.
 func preflightPlatform(context.Context) error { return nil }

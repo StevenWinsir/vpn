@@ -10,22 +10,46 @@ scripts/test-native-linux.py starts each of them inside a namespace with `ip net
                each must come back within --timeout; runs until --stop-file exists, then writes --report
   echo-once    one fresh inbound connection (connect, one line, echo) - prints a JSON verdict
   get          one HTTP GET, printing the body (the driver reads token-gated counters with it)
+  http         a tiny web server: /whoami answers the caller's address, /generate_204 answers 204, anything
+               else 200 "ok"; every request's peer is appended to --log (the cloud metadata service, the
+               "public" web site, a server's own web service, a container's published service)
+  udp-echo     echoes every datagram back to its sender (a public UDP service; on the server, bound to the
+               wildcard address like a DNS or game server whose replies have no source until routed)
+  udp-once     one datagram to --connect, prints a JSON verdict
+  http-once    one GET of --url from --bind, prints a JSON verdict
+  http-poll    GETs --url every --interval seconds until --stop-file exists and writes --report (a remote user
+               of the server's web service while the tunnel comes and goes)
 
+Addresses may be IPv4 or IPv6 ("[2001:db8::2]:8080" or "2001:db8::2:8080" for --listen/--connect).
 They are test tools: never part of a package.
 """
 import argparse
+import http.client
+import http.server
 import json
 import socket
+import socketserver
 import struct
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
+
+
+def _split(address):
+    """host:port or [v6]:port -> (host, port, family)."""
+    if address.startswith('['):
+        host, port = address[1:].split(']:', 1)
+    else:
+        host, port = address.rsplit(':', 1)
+    family = socket.AF_INET6 if ':' in host else socket.AF_INET
+    return host, int(port), family
 
 
 def dns(args):
     answer = socket.inet_aton(args.answer)
-    server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    server = socket.socket(socket.AF_INET6 if ':' in args.listen else socket.AF_INET, socket.SOCK_DGRAM)
     server.bind((args.listen, 53))
     while True:
         data, peer = server.recvfrom(1500)
@@ -55,10 +79,10 @@ def _echo(conn):
 
 
 def echo_server(args):
-    host, port = args.listen.rsplit(':', 1)
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    host, port, family = _split(args.listen)
+    server = socket.socket(family, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    server.bind((host, int(port)))
+    server.bind((host, port))
     server.listen(64)
     while True:
         conn, _ = server.accept()
@@ -66,12 +90,12 @@ def echo_server(args):
 
 
 def _connect(bind, target, timeout):
-    host, port = target.rsplit(':', 1)
-    conn = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    host, port, family = _split(target)
+    conn = socket.socket(family, socket.SOCK_STREAM)
     conn.settimeout(timeout)
     if bind:
         conn.bind((bind, 0))
-    conn.connect((host, int(port)))
+    conn.connect((host, port))
     return conn
 
 
@@ -130,8 +154,123 @@ def echo_once(args):
 
 
 def get(args):
-    with urllib.request.urlopen(args.url, timeout=10) as response:  # noqa: S310 - a loopback test counter
+    with urllib.request.urlopen(args.url, timeout=args.timeout) as response:  # noqa: S310 - a loopback test counter
         sys.stdout.write(response.read().decode())
+
+
+def http_serve(args):
+    host, port, family = _split(args.listen)
+    log = args.log
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - http.server API
+            peer = self.client_address[0]
+            if log:
+                with open(log, 'a', encoding='utf-8') as out:
+                    out.write('%f %s %s\n' % (time.time(), peer, self.path))
+            if self.path.startswith('/generate_204'):
+                self.send_response(204)
+                self.end_headers()
+                return
+            body = (peer + '\n').encode() if self.path.startswith('/whoami') or self.path.startswith('/latest') else b'ok\n'
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+        address_family = family
+        daemon_threads = True
+        allow_reuse_address = True
+
+    Server((host, port), Handler).serve_forever()
+
+
+def udp_echo(args):
+    host, port, family = _split(args.listen)
+    server = socket.socket(family, socket.SOCK_DGRAM)
+    server.bind((host, port))
+    while True:
+        data, peer = server.recvfrom(65535)
+        server.sendto(data, peer)
+
+
+def udp_once(args):
+    host, port, family = _split(args.connect)
+    began = time.time()
+    with socket.socket(family, socket.SOCK_DGRAM) as conn:
+        conn.settimeout(args.timeout)
+        if args.bind:
+            conn.bind((args.bind, 0))
+        payload = b'asterlink-udp-%f' % began
+        try:
+            for _ in range(3):
+                conn.sendto(payload, (host, port))
+                try:
+                    data, _ = conn.recvfrom(65535)
+                except socket.timeout:
+                    continue
+                if data == payload:
+                    print(json.dumps({'ok': True, 'seconds': round(time.time() - began, 3)}))
+                    return
+            print(json.dumps({'ok': False, 'seconds': round(time.time() - began, 3), 'error': 'no echo'}))
+        except OSError as error:
+            print(json.dumps({'ok': False, 'seconds': round(time.time() - began, 3), 'error': str(error) or error.__class__.__name__}))
+
+
+def _http_get_status(url, bind, timeout):
+    """GET url from the source address bind (a remote user's address), return the status."""
+    parsed = urllib.parse.urlsplit(url)
+    conn = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=timeout,
+                                      source_address=(bind, 0) if bind else None)
+    try:
+        conn.request('GET', parsed.path or '/')
+        response = conn.getresponse()
+        response.read()
+        return response.status
+    finally:
+        conn.close()
+
+
+def http_once(args):
+    began = time.time()
+    try:
+        status = _http_get_status(args.url, args.bind, args.timeout)
+        print(json.dumps({'ok': status == 200, 'status': status, 'seconds': round(time.time() - began, 3)}))
+    except OSError as error:
+        print(json.dumps({'ok': False, 'seconds': round(time.time() - began, 3), 'error': str(error) or error.__class__.__name__}))
+
+
+def http_poll(args):
+    result = {'requests': 0, 'ok': 0, 'failures': [], 'first_failure_after_seconds': None}
+    began = time.time()
+    deadline = began + args.max_seconds
+    while time.time() < deadline:
+        try:
+            with open(args.stop_file, 'rb'):
+                break
+        except OSError:
+            pass
+        result['requests'] += 1
+        try:
+            status = _http_get_status(args.url, args.bind, args.timeout)
+            if status == 200:
+                result['ok'] += 1
+            else:
+                raise OSError('HTTP %d' % status)
+        except OSError as error:
+            if result['first_failure_after_seconds'] is None:
+                result['first_failure_after_seconds'] = round(time.time() - began, 2)
+            if len(result['failures']) < 20:
+                result['failures'].append('%.1fs: %s' % (time.time() - began, error))
+        time.sleep(args.interval)
+    result['seconds'] = round(time.time() - began, 2)
+    result['all_ok'] = result['requests'] > 0 and result['ok'] == result['requests']
+    with open(args.report, 'w', encoding='utf-8') as out:
+        json.dump(result, out)
 
 
 def main():
@@ -155,8 +294,31 @@ def main():
             p.add_argument('--report', required=True)
     p = sub.add_parser('get')
     p.add_argument('url')
+    p.add_argument('--timeout', type=float, default=10)
+    p = sub.add_parser('http')
+    p.add_argument('--listen', required=True)
+    p.add_argument('--log', default='')
+    p = sub.add_parser('udp-echo')
+    p.add_argument('--listen', required=True)
+    p = sub.add_parser('udp-once')
+    p.add_argument('--bind', default='')
+    p.add_argument('--connect', required=True)
+    p.add_argument('--timeout', type=float, default=2.0)
+    p = sub.add_parser('http-once')
+    p.add_argument('--url', required=True)
+    p.add_argument('--bind', default='')
+    p.add_argument('--timeout', type=float, default=4.0)
+    p = sub.add_parser('http-poll')
+    p.add_argument('--url', required=True)
+    p.add_argument('--bind', default='')
+    p.add_argument('--interval', type=float, default=2.0)
+    p.add_argument('--timeout', type=float, default=4.0)
+    p.add_argument('--max-seconds', type=float, default=1800)
+    p.add_argument('--stop-file', required=True)
+    p.add_argument('--report', required=True)
     args = parser.parse_args()
-    {'dns': dns, 'echo-server': echo_server, 'echo-client': echo_client, 'echo-once': echo_once, 'get': get}[args.command](args)
+    {'dns': dns, 'echo-server': echo_server, 'echo-client': echo_client, 'echo-once': echo_once, 'get': get, 'http': http_serve,
+     'udp-echo': udp_echo, 'udp-once': udp_once, 'http-once': http_once, 'http-poll': http_poll}[args.command](args)
 
 
 if __name__ == '__main__':

@@ -533,3 +533,6 @@ func problemsText(p []string) string {
 }
 
 func platformCleanup() { cleanupProbe() }
+
+// platformSetup: nothing to configure on Windows.
+func platformSetup(options) {}

@@ -183,11 +183,11 @@ func signatureFrom(name string, addrs []netip.Addr) string {
 }
 
 // Conflicts lists other VPNs/tunnels that already own the routes. The first release
-// does not stack on top of them (handoff_app.md section 6.2, "竞争软件"). On Windows the
-// Core's own adapter (TunName) is never a competitor.
+// does not stack on top of them (handoff_app.md section 6.2, "竞争软件"). The Core's own
+// adapter (TunName on Windows, LinuxTunName on Linux) is never a competitor.
 func Conflicts() []string {
 	found := otherTunnels()
-	if via := ViaTunnel(); via != "" && via != TunName && !contains(found, via) {
+	if via := ViaTunnel(); via != "" && via != TunName && via != LinuxTunName && !contains(found, via) {
 		found = append(found, via)
 	}
 	return found

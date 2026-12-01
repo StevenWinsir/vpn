@@ -1,12 +1,12 @@
 name: Linux client CI
 
-# Scope (handoff_linux.md round 1): the toolchain lock agrees with the repository, the shared Go Core and the test
-# tools build as static CGO-free ELF binaries for linux/amd64 and linux/arm64, are stripped and release-scrub clean,
-# vet for both architectures, and run natively on an x64 and an arm64 runner. The probe job then starts the pinned
-# Mihomo TUN with the Core's template inside THROW-AWAY network namespaces (never the runner's own namespace, which
-# keeps its route to GitHub) and records rules, routes, nftables, DNS paths, inbound sessions and leftovers for each
-# TUN variant (docs/linux-tun-probe.md). The probe observes; it does not judge the product, which has no Linux
-# network layer yet (round 2). Real machines are not available (handoff_linux.md section 0).
+# Scope (handoff_linux.md rounds 1-2): the toolchain lock agrees with the repository; the shared Go Core and the test
+# tools build as static CGO-free ELF binaries for linux/amd64 and linux/arm64, link the Linux platform files only, are
+# stripped and release-scrub clean, vet for both architectures and run natively on x64 and arm64 runners.
+# Round 2 adds the CI substitute for real servers (section 11.1): the PRODUCT engine connects inside THROW-AWAY network
+# namespaces (never the runner's own namespace, which keeps its route to GitHub) to a controlled node, and the firewall
+# and resolver variants run inside privileged throw-away containers of the matching distribution. Real machines are not
+# available (handoff_linux.md section 0); what these jobs cannot prove is listed in docs/linux-tun-design.md.
 
 on:
   pull_request:
@@ -108,7 +108,107 @@ jobs:
             artifacts/native-linux/ci-arm64/build/build-info.json
           if-no-files-found: warn
 
+  netsim:
+    name: Linux server topology, product engine (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ['ubuntu-24.04', 'ubuntu-22.04']
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Prepare the hash-locked Mihomo lifecycle patch
+        run: python3 scripts/prepare_mihomo.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: native/core/go.sum
+      - name: Download modules as the runner user
+        working-directory: native/core
+        run: go mod download
+      - name: Server topology (root, throw-away namespaces only; IPv4, dual stack with and without node IPv6, 10-minute hold, kill -9)
+        run: sudo -E env "PATH=$PATH" python3 scripts/test-native-linux.py --suite netsim --allow-network-changes --out artifacts/native-linux/netsim-${{ matrix.runner }} --report artifacts/native-linux/netsim-${{ matrix.runner }}-results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-netsim-${{ matrix.runner }}
+          path: |
+            artifacts/native-linux/netsim-${{ matrix.runner }}-results.json
+            artifacts/native-linux/netsim-${{ matrix.runner }}/**/*.json
+            artifacts/native-linux/netsim-${{ matrix.runner }}/**/*.log
+            artifacts/native-linux/netsim-${{ matrix.runner }}/**/*.txt
+            artifacts/native-linux/netsim-${{ matrix.runner }}/**/*.csv
+          if-no-files-found: warn
+
+  netsim-arm64:
+    name: Linux server topology, product engine, short (arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Prepare the hash-locked Mihomo lifecycle patch
+        run: python3 scripts/prepare_mihomo.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: native/core/go.sum
+      - name: Download modules as the runner user
+        working-directory: native/core
+        run: go mod download
+      - name: Server topology, short profile (root, throw-away namespaces only)
+        run: sudo -E env "PATH=$PATH" python3 scripts/test-native-linux.py --suite netsim --profile short --allow-network-changes --out artifacts/native-linux/netsim-arm64 --report artifacts/native-linux/netsim-arm64-results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-netsim-arm64
+          path: |
+            artifacts/native-linux/netsim-arm64-results.json
+            artifacts/native-linux/netsim-arm64/**/*.json
+            artifacts/native-linux/netsim-arm64/**/*.log
+          if-no-files-found: warn
+
+  matrix:
+    name: Linux ${{ matrix.container }} (throw-away container)
+    strategy:
+      fail-fast: false
+      matrix:
+        container: ['fw-ufw', 'fw-firewalld', 'fw-nftables', 'fw-iptables-legacy', 'dns-resolved', 'dns-networkmanager', 'dns-static']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Prepare the hash-locked Mihomo lifecycle patch
+        run: python3 scripts/prepare_mihomo.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: native/core/go.sum
+      - name: Download modules as the runner user
+        working-directory: native/core
+        run: go mod download
+      - name: Run the variant inside its privileged container
+        run: sudo -E env "PATH=$PATH" python3 scripts/test-native-linux.py --suite container --container ${{ matrix.container }} --out artifacts/native-linux/${{ matrix.container }} --report artifacts/native-linux/${{ matrix.container }}-results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-${{ matrix.container }}
+          path: |
+            artifacts/native-linux/${{ matrix.container }}-results.json
+            artifacts/native-linux/${{ matrix.container }}/**/*.json
+            artifacts/native-linux/${{ matrix.container }}/**/*.log
+            artifacts/native-linux/${{ matrix.container }}/**/*.txt
+          if-no-files-found: warn
+
   probe:
+    # Round 1's feasibility probe (docs/linux-tun-probe.md). Its findings are settled; it runs on demand only.
+    if: github.event_name == 'workflow_dispatch'
     name: Linux TUN probe in throw-away namespaces (${{ matrix.runner }})
     strategy:
       fail-fast: false

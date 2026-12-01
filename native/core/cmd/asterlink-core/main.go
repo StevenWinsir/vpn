@@ -36,10 +36,11 @@ func main() {
 			fmt.Println(version, mihomoRevision)
 			return
 		}
-		// Run by the Helper after an abnormal worker exit and by the uninstaller: puts
-		// back a system DNS capture a killed Core left behind (engine/sysdns.go).
+		// Run by the Helper after an abnormal worker exit, by the service manager's stop hook
+		// (Linux) and by the uninstaller: puts back what a killed Core left behind (the system
+		// DNS capture; on Linux also its firewall allowance, guard and policy rules).
 		if len(os.Args) == 2 && os.Args[1] == "--recover-network" {
-			if err := engine.RestoreSystemDNS(); err != nil {
+			if err := engine.RecoverNetwork(); err != nil {
 				fmt.Fprintln(os.Stderr, "network recovery failed:", err)
 				os.Exit(1)
 			}
@@ -54,8 +55,8 @@ func main() {
 		os.Exit(1)
 	}
 	// A previous Core killed while connected may have left the system resolver pointing
-	// into a tunnel that no longer exists.
-	if err := engine.RestoreSystemDNS(); err != nil {
+	// into a tunnel that no longer exists (and, on Linux, its rules and allowances).
+	if err := engine.RecoverNetwork(); err != nil {
 		fmt.Fprintln(os.Stderr, "network recovery failed:", err)
 	}
 	manager := managed.New(managed.Options{CoreVersion: version, Engine: newEngine()})
@@ -82,7 +83,7 @@ func main() {
 		case <-ctx.Done():
 		}
 		cancel()
-		_ = engine.RestoreSystemDNS()
+		_ = engine.RecoverNetwork()
 		os.Exit(1)
 	}()
 	if err := ipc.ServeWith(channel, ipc.BuildInfo{CoreVersion: version, MihomoRevision: mihomoRevision}, service.New(manager)); err != nil {
