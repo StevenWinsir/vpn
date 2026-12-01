@@ -67,6 +67,9 @@ type GuardChange struct {
 	Table        string `json:"table"`
 	Mark         uint32 `json:"mark"`
 	RulePriority int    `json:"rule_priority"`
+	// ValidMark lists the interfaces whose net.ipv4.conf.<if>.src_valid_mark the guard switched
+	// from 0 to 1 (strict reverse-path filtering, see guard_linux.go); they go back to 0.
+	ValidMark []string `json:"src_valid_mark,omitempty"`
 }
 
 // DNS mechanisms (handoff_linux.md 5.4).

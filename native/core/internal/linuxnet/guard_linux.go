@@ -5,6 +5,8 @@ package linuxnet
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/metacubex/nftables"
 	"github.com/metacubex/nftables/binaryutil"
@@ -33,6 +35,16 @@ import (
 // netfilter hook runs; the reply then matches no connection and cannot be told apart from new
 // outgoing traffic. DNS servers, WireGuard and most daemons answer from the address they were
 // reached on and are unaffected (docs/linux-tun-design.md).
+//
+// Strict reverse-path filtering (rp_filter=1, the RHEL default, handoff_linux.md 5.9). For a
+// FORWARDED packet the kernel checks the source with the forward route's output interface as the
+// lookup's input, not loopback, so the listener's "not from lo -> TUN table" rule answers that the
+// client lives behind the TUN, and the published port's first packet is dropped as a martian. The
+// check honours the packet mark only where src_valid_mark is on; the guard marks exactly these
+// connections, so it switches src_valid_mark on for the interfaces whose filter is strict (loose
+// mode only asks whether the source is reachable at all, and it is), recording each one first and
+// switching it back on removal. Local services are unaffected either way (their check runs from
+// loopback).
 //
 // IPv6 refusal. When the selected node cannot carry IPv6, IPv6 into the TUN is refused at once
 // (TCP reset, ICMPv6 administratively prohibited for UDP, drop otherwise), so applications fall
@@ -104,13 +116,55 @@ func guardRules(family int, g GuardChange) *netlink.Rule {
 	return rule
 }
 
+// confDir is /proc/sys/net/ipv4/conf; a variable only for tests.
+var confDir = "/proc/sys/net/ipv4/conf"
+
+func readConf(iface, key string) string {
+	data, _ := os.ReadFile(filepath.Join(confDir, iface, key))
+	return string(data)
+}
+
+// strictInterfaces lists the interfaces (not loopback, not the TUN) whose effective reverse-path
+// filter is strict and whose src_valid_mark is off.
+func strictInterfaces(device string) []string {
+	entries, err := os.ReadDir(confDir)
+	if err != nil {
+		return nil
+	}
+	allRPF, allValid := readConf("all", "rp_filter"), readConf("all", "src_valid_mark")
+	var out []string
+	for _, e := range entries {
+		name := e.Name()
+		if name == "all" || name == "default" || name == "lo" || name == device {
+			continue
+		}
+		if StrictRPF(allRPF, readConf(name, "rp_filter"), allValid, readConf(name, "src_valid_mark")) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func setValidMark(iface, value string) error {
+	path := filepath.Join(confDir, iface, "src_valid_mark")
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil // the interface is gone, and its setting with it
+	}
+	return os.WriteFile(path, []byte(value), 0o644)
+}
+
 // InstallGuard records and creates the guard. A leftover guard of a killed session is replaced.
 func (s *Store) InstallGuard(o GuardOptions) error {
-	change := GuardChange{Table: GuardTable, Mark: o.Mark, RulePriority: o.RulePriority}
+	change := GuardChange{Table: GuardTable, Mark: o.Mark, RulePriority: o.RulePriority, ValidMark: strictInterfaces(o.Device)}
 	if err := s.update(o.Device, func(r *Record) { r.Guard = &change }); err != nil {
 		return err
 	}
-	_ = removeGuard(change)
+	_ = removeGuard(GuardChange{Table: change.Table, Mark: change.Mark, RulePriority: change.RulePriority})
+	for _, iface := range change.ValidMark {
+		if err := setValidMark(iface, "1"); err != nil {
+			return fmt.Errorf("src_valid_mark on %s: %w", iface, err)
+		}
+	}
 	conn, err := nftables.New()
 	if err != nil {
 		return err
@@ -152,6 +206,11 @@ func (s *Store) InstallGuard(o GuardOptions) error {
 
 func removeGuard(g GuardChange) error {
 	var failed error
+	for _, iface := range g.ValidMark {
+		if err := setValidMark(iface, "0"); err != nil {
+			failed = errors.Join(failed, err)
+		}
+	}
 	for _, family := range []int{netlink.FAMILY_V4, netlink.FAMILY_V6} {
 		for range 4 { // a duplicate from an interrupted attempt goes too
 			if err := netlink.RuleDel(guardRules(family, g)); err != nil {

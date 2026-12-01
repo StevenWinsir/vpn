@@ -203,4 +203,3 @@ func FirewalldArtefacts(diffs []string) (real, artefacts []string) {
 	}
 	return real, artefacts
 }
-

@@ -137,3 +137,17 @@ func TestStoreLifecycle(t *testing.T) {
 		t.Fatal("updates on a corrupt record must fail")
 	}
 }
+
+func TestStrictRPF(t *testing.T) {
+	for _, c := range []struct {
+		all, dev, allValid, devValid string
+		want                         bool
+	}{
+		{"1", "0", "0", "0", true}, {"0", "1", "0", "0", true}, {"2", "1", "0", "0", false}, {"0", "0", "0", "0", false},
+		{"1", "1", "1", "0", false}, {"1", "1", "0", "1", false}, {"1\n", "1\n", "0\n", "0\n", true},
+	} {
+		if got := StrictRPF(c.all, c.dev, c.allValid, c.devValid); got != c.want {
+			t.Errorf("%+v: %v", c, got)
+		}
+	}
+}

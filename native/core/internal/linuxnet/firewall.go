@@ -110,3 +110,22 @@ func lookTool(name string) (string, bool) {
 	}
 	return "", false
 }
+
+// StrictRPF reports whether an interface's effective IPv4 reverse-path filter is strict (the
+// kernel uses the larger of net.ipv4.conf.all.rp_filter and the interface's own value; 1 is
+// strict, 2 loose) and its effective src_valid_mark is off. Such an interface drops the forwarded
+// replies' first packets while the TUN is up unless the check honours the guard's mark.
+func StrictRPF(allRPF, ifRPF, allValid, ifValid string) bool {
+	level := func(v string) int {
+		switch strings.TrimSpace(v) {
+		case "1":
+			return 1
+		case "2":
+			return 2
+		}
+		return 0
+	}
+	effective := max(level(allRPF), level(ifRPF))
+	valid := strings.TrimSpace(allValid) == "1" || strings.TrimSpace(ifValid) == "1"
+	return effective == 1 && !valid
+}
