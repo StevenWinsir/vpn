@@ -11,7 +11,7 @@ Implemented suites (round 1):
     * Release-optimized linux/amd64 and linux/arm64 builds (scripts/build-native-linux.py): static ELF of the right
       machine, CGO off, no build tags, stripped, release-scrub clean with the 'linux' baseline
     * `go vet ./...` for linux/amd64 and linux/arm64
-    * on a Linux host of the same architecture: `asterlink-core --version` prints the version and no engine revision,
+    * on a Linux host of the same architecture: `asterlinkd --version` prints the version and no engine revision,
       and the probe's own unit tests run
   netsim (round 2; Linux only, root and --allow-network-changes; CI runners or throw-away containers only)
     * the CI substitute of handoff_linux.md 11.1 (scripts/linux/netsim_suite.py): a server topology in throw-away
@@ -22,6 +22,14 @@ Implemented suites (round 1):
   dns (round 2; inside a throw-away container prepared for one mechanism): --dns resolved|networkmanager|static
   container (round 2; Linux runner with Docker): builds the tools once and runs one netsim firewall variant or one
     dns mechanism inside a privileged container of the matching distribution (--container NAME, see CONTAINERS)
+  systemd (round 3; root INSIDE a throw-away machine whose PID 1 is systemd, see scripts/linux/daemon_suite.py)
+    * asterlinkd's packaged unit under real systemd: READY, files, hardening, connect, SIGTERM settles and restores, a crash
+      restarts with the network restored (L3-02); read_snapshot during a long connect (L3-03); D4/D5 with real kernel
+      credentials (L3-04); --machine container adds the logind stand-in (L3-05), --machine vm the SELinux checks (L3-06)
+  systemd-container (round 3; Linux runner with Docker): builds the tools and an Ubuntu 24.04 image with systemd, boots it
+    as a privileged throw-away container and runs the systemd suite inside it (--machine container)
+  selinux-vm (round 3; Linux runner with QEMU): boots a Rocky Linux 9 cloud image (SELinux enforcing) in a throw-away
+    virtual machine and runs the systemd suite inside it (--machine vm)
   probe (Linux only, root and --allow-network-changes; CI runners only)
     * builds a throw-away namespace topology (an 'internet' namespace with the controlled node, a traffic sink and
       an on-link 'router' resolver; a 'server' namespace whose only interface leads there) and runs
@@ -50,6 +58,7 @@ import linux_native  # noqa: E402
 import native_env  # noqa: E402
 sys.path.insert(0, str(ROOT / 'scripts' / 'linux'))
 import netsim_suite  # noqa: E402
+import daemon_suite  # noqa: E402
 
 EXIT_PASS, EXIT_FAIL, EXIT_BLOCKED = 0, 1, 3
 results = []
@@ -109,6 +118,26 @@ def run_foundation():
     networkd = (LINUX / 'packaging' / 'systemd-networkd' / '10-asterlink.network').read_text()
     record('packaging.unmanaged', 'unmanaged-devices=interface-name:asterlink*' in nm and 'Name=asterlink*' in networkd
            and 'Unmanaged=yes' in networkd, 'NetworkManager and systemd-networkd fragments mark asterlink* unmanaged')
+    # handoff_linux.md 6.1/6.2: the unit and the polkit action the daemon asks for.
+    unit = (LINUX / 'packaging' / 'systemd' / 'asterlinkd.service').read_text()
+    directives = {}
+    for line in unit.splitlines():
+        if '=' in line and not line.startswith('#'):
+            key, _, value = line.partition('=')
+            directives.setdefault(key.strip(), value.strip())
+    caps = set(directives.get('CapabilityBoundingSet', '').split())
+    unit_ok = (directives.get('Type') == 'notify' and directives.get('ExecStart') == '/usr/lib/asterlink/asterlinkd'
+               and directives.get('ExecStopPost') == '/usr/lib/asterlink/asterlinkd --recover-network' and directives.get('Restart') == 'on-failure'
+               and caps == {'CAP_NET_ADMIN', 'CAP_NET_RAW', 'CAP_NET_BIND_SERVICE', 'CAP_SYS_PTRACE'} and '@debug' in directives.get('SystemCallFilter', '')
+               and directives.get('WantedBy') == 'multi-user.target' and directives.get('NoNewPrivileges') == 'yes'
+               and int(directives.get('OOMScoreAdjust', '0')) < 0 and directives.get('ProtectKernelTunables') is None)
+    record('packaging.systemd_unit', unit_ok, 'Type=notify, ExecStopPost recovery, Restart=on-failure, capabilities %s, ptrace refused by the '
+           'filter, NoNewPrivileges, negative OOMScoreAdjust, /proc/sys writable' % sorted(caps))
+    policy = (LINUX / 'packaging' / 'polkit' / 'vip.asterlink.daemon.policy').read_text()
+    action = re.search(r'PolkitAction = "([^"]+)"', (linux_native.CORE / 'internal' / 'linuxd' / 'linuxd.go').read_text())
+    record('packaging.polkit', bool(action) and '<action id="%s">' % action.group(1) in policy and '<allow_active>yes</allow_active>' in policy
+           and '<allow_any>no</allow_any>' in policy and '<allow_inactive>no</allow_inactive>' in policy,
+           'action %s: active local session yes, others no' % (action.group(1) if action else 'missing'))
     strip = lambda text: [line for line in text.splitlines() if line and not line.startswith('#')]
     macos = (ROOT / 'apps' / 'macos' / '.env.example').read_text()
     record('env.same_keys_as_macos', strip(macos) == strip((LINUX / '.env.example').read_text()), 'public build values identical to macOS')
@@ -167,29 +196,40 @@ def run_core(args):
     for arch in linux_native.ARCHES:
         mine = [p for p in problems if p.startswith(arch + '/') or p.startswith(arch + ':')]
         entry = info['arches'].get(arch, {})
-        core = entry.get('public', {}).get('asterlink-core', {})
+        core = entry.get('public', {}).get('asterlinkd', {})
         record('build.%s' % arch, not mine and bool(core),
-               'asterlink-core %s bytes, ELF %s, static, stripped, CGO off, %d tools; scrub residue: %s' % (
+               'asterlinkd %s bytes, ELF %s, static, stripped, CGO off, %d tools; scrub residue: %s' % (
                    core.get('size'), hex(linux_native.ELF_MACHINE[arch]), len(entry.get('tools', {})),
                    entry.get('release_scrub', {}).get('accepted_residue')) if not mine else '; '.join(mine)[-1500:])
+    for arch in linux_native.ARCHES:
+        deps = go_run(['list', '-deps', './cmd/asterlinkd'], arch)
+        linked = [p for p in linux_native.TEST_ONLY_PACKAGES if p in deps.stdout.split()]
+        record('deps.asterlinkd_%s' % arch, deps.returncode == 0 and not linked and 'asterlink/core/internal/engine' in deps.stdout.split(),
+               'asterlinkd links the engine in-process and no test-only package' if not linked else 'links %s' % linked)
     for arch in linux_native.ARCHES:
         vet = go_run(['vet', './...'], arch)
         record('vet.linux_%s' % arch, vet.returncode == 0, 'go vet ./... for linux/%s' % arch if vet.returncode == 0 else vet.stderr[-1500:])
 
     arch = host_arch()
     if sys.platform.startswith('linux') and arch in linux_native.ARCHES:
-        core = out / arch / 'public' / 'asterlink-core'
-        version = subprocess.run([str(core), '--version'], capture_output=True, text=True)
+        daemon = out / arch / 'public' / 'asterlinkd'
+        version = subprocess.run([str(daemon), '--version'], capture_output=True, text=True)
         printed = version.stdout.strip()
         record('core.version_output', version.returncode == 0 and printed == '0.0.0-ci',
-               'native %s run printed %r (version only, no engine revision)' % (arch, printed))
+               'native %s run of asterlinkd --version printed %r (version only, no engine revision)' % (arch, printed))
+        refused = subprocess.run([str(daemon)], capture_output=True, text=True) if os.geteuid() != 0 else None
+        if refused is not None:
+            record('daemon.refuses_non_root', refused.returncode == 1 and 'must run as root' in refused.stderr,
+                   'started as uid %d: exit %d, %r' % (os.geteuid(), refused.returncode, refused.stderr.strip()[-120:]))
         tests = subprocess.run(['go', 'test', '-count=1', './cmd/asterlink-linuxprobe'], cwd=linux_native.CORE, capture_output=True, text=True)
         record('probe.unit_tests', tests.returncode == 0, 'DNS encode/parse, snapshot diff, variants' if tests.returncode == 0 else tests.stdout[-1200:])
         packages = ['./internal/linuxnet', './internal/network', './internal/engine', './internal/managed', './mobile',
-                    './cmd/asterlink-tuntest', './cmd/asterlink-throughput', './cmd/asterlink-linuxnet']
+                    './cmd/asterlink-tuntest', './cmd/asterlink-throughput', './cmd/asterlink-linuxnet',
+                    './internal/linuxd', './internal/testapi', './cmd/asterlinkd', './cmd/asterlink-daemontest']
         tests = subprocess.run(['go', 'test', '-count=1'] + packages, cwd=linux_native.CORE, capture_output=True, text=True)
         record('platform.unit_tests', tests.returncode == 0,
-               'Linux platform layer unit tests (unprivileged: netlink reads, bound dial, resolver decisions, file capture) %s' % ' '.join(packages)
+               'Linux platform layer and daemon unit tests (unprivileged: netlink reads, bound dial, resolver decisions, file capture, '
+               'kernel peer credentials, daemon policy over a real socket) %s' % ' '.join(packages)
                if tests.returncode == 0 else (tests.stdout + tests.stderr)[-1500:])
     else:
         record('core.version_output', False, 'needs a Linux host of the built architecture (this is %s/%s); CI runs it' % (sys.platform, platform.machine()), status='BLOCKED')
@@ -488,9 +528,174 @@ def run_container(args):
     shutil.rmtree(out / 'tools', ignore_errors=True)
 
 
+# ---------------------------------------------------------------- systemd machines (round 3)
+
+SYSTEMD_IMAGE = 'asterlink-systemd:ubuntu-24.04'
+SYSTEMD_DOCKERFILE = """FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive container=docker
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends systemd systemd-sysv dbus python3 iproute2 nftables \\
+    iptables procps kmod util-linux passwd >/dev/null && rm -rf /var/lib/apt/lists/*
+RUN systemctl mask getty.target console-getty.service systemd-firstboot.service >/dev/null 2>&1; true
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
+"""
+
+
+def hand_back_tree(out: Path):
+    uid, gid = os.environ.get('SUDO_UID'), os.environ.get('SUDO_GID')
+    if uid and gid:
+        for path in [out, *out.rglob('*')]:
+            os.chown(path, int(uid), int(gid), follow_symlinks=False)
+
+
+def import_results(path: Path, prefix, image):
+    if not path.exists():
+        return False
+    for result in json.loads(path.read_text()):
+        record('%s.%s' % (prefix, result['case_id']), result['status'] == 'PASS', result['observed'], status=result['status'])
+    return True
+
+
+def run_systemd_container(args):
+    """L3-02..L3-05: the systemd suite inside a privileged Ubuntu 24.04 container booted with systemd as PID 1. The container is
+    the throw-away machine; the runner's own systemd and network are never touched."""
+    if not shutil.which('docker') or not sys.platform.startswith('linux'):
+        record('systemd-container', False, 'needs a Linux runner with Docker', status='BLOCKED')
+        return
+    out = Path(args.out or 'artifacts/native-linux/systemd-container').resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    tools = daemon_suite.build_tools(out, host_arch(), linux_native)
+    built = subprocess.run(['docker', 'build', '-q', '-t', SYSTEMD_IMAGE, '-'], input=SYSTEMD_DOCKERFILE, capture_output=True, text=True, timeout=900)
+    if built.returncode != 0:
+        record('systemd-container.image', False, built.stderr[-1500:])
+        return
+    name = 'asterlink-systemd-%d' % os.getpid()
+    subprocess.run(['docker', 'rm', '-f', name], capture_output=True)
+    run = subprocess.run(['docker', 'run', '-d', '--name', name, '--privileged', '--cgroupns=private', '--tmpfs', '/run', '--tmpfs', '/run/lock',
+                          '-v', '%s:/src:ro' % ROOT, '-v', '%s:/tools:ro' % tools, '-v', '%s:/out' % out, SYSTEMD_IMAGE],
+                         capture_output=True, text=True)
+    if run.returncode != 0:
+        record('systemd-container.boot', False, run.stderr[-1500:])
+        return
+    began = time.time()
+    try:
+        state = ''
+        while time.time() - began < 120:
+            state = subprocess.run(['docker', 'exec', name, 'systemctl', 'is-system-running'], capture_output=True, text=True).stdout.strip()
+            if state in ('running', 'degraded'):
+                break
+            time.sleep(1)
+        failed = subprocess.run(['docker', 'exec', name, 'systemctl', '--failed', '--no-legend', '--plain'], capture_output=True, text=True).stdout.strip()
+        record('systemd-container.boot', state in ('running', 'degraded'), 'Ubuntu 24.04 container booted with systemd as PID 1 in %.0f s: %s%s' % (
+            time.time() - began, state, ' (failed units: %s)' % failed.replace('\n', '; ') if failed else ''))
+        if state not in ('running', 'degraded'):
+            return
+        script = ('PYTHONDONTWRITEBYTECODE=1 python3 /src/scripts/test-native-linux.py --suite systemd --machine container --tools /tools '
+                  '--allow-network-changes --out /out/run --report /out/inner-results.json')
+        inner = subprocess.run(['docker', 'exec', name, 'bash', '-c', script], capture_output=True, text=True, timeout=2400)
+        (out / 'container.log').write_text(inner.stdout + inner.stderr)
+        if not import_results(out / 'inner-results.json', 'systemd', 'ubuntu-24.04'):
+            record('systemd-container.suite', False, 'no results (exit %d): %s' % (inner.returncode, (inner.stdout + inner.stderr)[-1500:]))
+    finally:
+        journal = subprocess.run(['docker', 'exec', name, 'journalctl', '-b', '--no-pager', '-o', 'short-precise'], capture_output=True, text=True)
+        (out / 'machine-journal.txt').write_text(journal.stdout)
+        subprocess.run(['docker', 'rm', '-f', name], capture_output=True)
+        shutil.rmtree(out / 'tools', ignore_errors=True)
+        hand_back_tree(out)
+
+
+ROCKY_IMAGE = 'https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud-Base.latest.x86_64.qcow2'
+SSH_PORT = 2222
+
+
+def run_selinux_vm(args):
+    """L3-06: the systemd suite inside a Rocky Linux 9 virtual machine (the distribution's own cloud image, SELinux enforcing
+    by default) on QEMU, KVM when the runner offers it. The image is verified against the checksum published next to it."""
+    needed = ('qemu-system-x86_64', 'qemu-img', 'cloud-localds', 'ssh', 'scp', 'ssh-keygen', 'curl')
+    missing = [tool for tool in needed if not shutil.which(tool)]
+    if missing or not sys.platform.startswith('linux') or host_arch() != 'amd64':
+        record('selinux-vm', False, 'needs an x86_64 Linux runner with %s (missing %s)' % (', '.join(needed), missing), status='BLOCKED')
+        return
+    out = Path(args.out or 'artifacts/native-linux/selinux-vm').resolve()
+    work = out / 'vm'
+    work.mkdir(parents=True, exist_ok=True)
+    tools = daemon_suite.build_tools(out, 'amd64', linux_native)
+    base = work / 'rocky9.qcow2'
+    if not base.exists():
+        fetched = subprocess.run(['curl', '-fsSL', '--retry', '3', '-o', str(base), ROCKY_IMAGE], capture_output=True, text=True, timeout=1200)
+        sums = subprocess.run(['curl', '-fsSL', '--retry', '3', ROCKY_IMAGE + '.CHECKSUM'], capture_output=True, text=True, timeout=120)
+        if fetched.returncode != 0 or sums.returncode != 0:
+            record('selinux-vm.image', False, 'download failed: %s %s' % (fetched.stderr[-300:], sums.stderr[-300:]), status='BLOCKED')
+            return
+        import hashlib
+        digest = hashlib.sha256()
+        with open(base, 'rb') as stream:
+            for chunk in iter(lambda: stream.read(1 << 20), b''):
+                digest.update(chunk)
+        published = re.findall(r'SHA256 \(([^)]+)\) = ([0-9a-f]{64})', sums.stdout)
+        if not any(value == digest.hexdigest() for _, value in published):
+            record('selinux-vm.image', False, 'sha256 %s is not in the published checksum file %s' % (digest.hexdigest(), published))
+            return
+        record('selinux-vm.image', True, 'Rocky Linux 9 GenericCloud image, sha256 %s matches the published %s' % (
+            digest.hexdigest()[:16], [name for name, value in published if value == digest.hexdigest()]))
+    overlay = work / 'disk.qcow2'
+    overlay.unlink(missing_ok=True)
+    subprocess.run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', str(base), str(overlay), '20G'], check=True)
+    key = work / 'id_ed25519'
+    for path in (key, Path(str(key) + '.pub')):
+        path.unlink(missing_ok=True)
+    subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key)], check=True)
+    (work / 'user-data').write_text('#cloud-config\nusers:\n  - name: ci\n    sudo: ALL=(ALL) NOPASSWD:ALL\n    lock_passwd: true\n'
+                                    '    ssh_authorized_keys:\n      - %s\nssh_pwauth: false\n' % Path(str(key) + '.pub').read_text().strip())
+    subprocess.run(['cloud-localds', str(work / 'seed.img'), str(work / 'user-data')], check=True)
+    kvm = os.access('/dev/kvm', os.R_OK | os.W_OK)
+    qemu = subprocess.Popen(['qemu-system-x86_64', '-machine', 'q35,accel=%s' % ('kvm' if kvm else 'tcg'), '-cpu', 'host' if kvm else 'max',
+                             '-m', '3072', '-smp', '2', '-display', 'none', '-serial', 'file:%s' % (out / 'vm-console.log'), '-monitor', 'none',
+                             '-drive', 'file=%s,if=virtio' % overlay, '-drive', 'file=%s,if=virtio,format=raw' % (work / 'seed.img'),
+                             '-netdev', 'user,id=n0,hostfwd=tcp:127.0.0.1:%d-:22' % SSH_PORT, '-device', 'virtio-net-pci,netdev=n0'],
+                            stdout=subprocess.DEVNULL, stderr=open(out / 'qemu.log', 'w'))
+    ssh = ['ssh', '-q', '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null', '-o', 'ConnectTimeout=5', '-i', str(key),
+           '-p', str(SSH_PORT), 'ci@127.0.0.1']
+    began = time.time()
+    try:
+        up = False
+        while time.time() - began < (600 if kvm else 1500) and qemu.poll() is None:
+            if subprocess.run(ssh + ['true'], capture_output=True, timeout=30).returncode == 0:
+                up = True
+                break
+            time.sleep(5)
+        record('selinux-vm.boot', up, 'Rocky Linux 9 booted (%s) and answered SSH after %.0f s' % ('KVM' if kvm else 'TCG emulation', time.time() - began))
+        if not up:
+            return
+        setup = ('set -e; cat /etc/rocky-release; getenforce; sudo mkdir -p /src /tools /out; '
+                 'sudo dnf -y -q install firewalld >/dev/null 2>&1 && sudo systemctl enable --now firewalld >/dev/null 2>&1 && echo firewalld-on || echo firewalld-unavailable')
+        prepared = subprocess.run(ssh + [setup], capture_output=True, text=True, timeout=900)
+        (out / 'vm-setup.log').write_text(prepared.stdout + prepared.stderr)
+        record('selinux-vm.setup', prepared.returncode == 0, ' / '.join(prepared.stdout.split('\n')[:3]) + ('; ' + prepared.stdout.split('\n')[-2] if prepared.stdout.count('\n') > 2 else ''))
+        archive = subprocess.run(['tar', '-C', str(ROOT), '-cz', 'scripts', 'apps/linux'], capture_output=True, check=True).stdout
+        subprocess.run(ssh + ['sudo tar -C /src -xz'], input=archive, check=True, capture_output=True)
+        archive = subprocess.run(['tar', '-C', str(tools), '-cz', '.'], capture_output=True, check=True).stdout
+        subprocess.run(ssh + ['sudo tar -C /tools -xz'], input=archive, check=True, capture_output=True)
+        script = ('sudo env PYTHONDONTWRITEBYTECODE=1 python3 /src/scripts/test-native-linux.py --suite systemd --machine vm --tools /tools '
+                  '--allow-network-changes --out /out/run --report /out/inner-results.json; sudo chmod -R a+rX /out')
+        inner = subprocess.run(ssh + [script], capture_output=True, text=True, timeout=2400)
+        (out / 'vm-suite.log').write_text(inner.stdout + inner.stderr)
+        fetched = subprocess.run(ssh + ['tar -C /out -cz .'], capture_output=True, timeout=300)
+        if fetched.returncode == 0:
+            subprocess.run(['tar', '-C', str(out), '-xz'], input=fetched.stdout, capture_output=True)
+        if not import_results(out / 'inner-results.json', 'selinux', 'rocky-9'):
+            record('selinux-vm.suite', False, 'no results (exit %d): %s' % (inner.returncode, (inner.stdout + inner.stderr)[-1500:]))
+    finally:
+        qemu.kill()
+        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(out / 'tools', ignore_errors=True)
+        hand_back_tree(out)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--suite', action='append', choices=['foundation', 'core', 'probe', 'netsim', 'dns', 'container'], required=True)
+    parser.add_argument('--suite', action='append', choices=['foundation', 'core', 'probe', 'netsim', 'dns', 'container', 'systemd',
+                                                             'systemd-container', 'selinux-vm'], required=True)
     parser.add_argument('--out', help='output directory for build products / probe reports')
     parser.add_argument('--allow-network-changes', action='store_true', help='probe/netsim/dns: allowed to build throw-away namespaces')
     parser.add_argument('--report', help='write the results as JSON here')
@@ -501,13 +706,15 @@ def main():
     parser.add_argument('--throughput-seconds', type=int, default=240, help='netsim full: throughput run inside the hold (L2-08)')
     parser.add_argument('--dns', choices=['resolved', 'networkmanager', 'static'], help='dns: the mechanism this container was prepared for')
     parser.add_argument('--container', choices=sorted(CONTAINERS), help='container: which matrix entry')
+    parser.add_argument('--machine', choices=['container', 'vm'], default='container', help='systemd: the kind of throw-away machine it runs in')
     args = parser.parse_args()
     for suite in args.suite:
         {'foundation': run_foundation, 'core': lambda: run_core(args), 'probe': lambda: run_probe(args),
          'netsim': lambda: netsim_suite.run_netsim(args, record, linux_native, host_arch),
          'dns': lambda: netsim_suite.run_dns(args, record, linux_native, host_arch),
-         'container': lambda: run_container(args)}[suite]()
-        if suite in ('netsim', 'dns', 'container') and args.out:
+         'container': lambda: run_container(args), 'systemd': lambda: daemon_suite.run_systemd(args, record),
+         'systemd-container': lambda: run_systemd_container(args), 'selinux-vm': lambda: run_selinux_vm(args)}[suite]()
+        if suite in ('netsim', 'dns', 'container', 'systemd') and args.out:
             hand_back(Path(args.out).resolve())
     if args.report:
         report = Path(args.report)

@@ -505,6 +505,32 @@ func TestLogoutSettlesTailBeforeRevoking(t *testing.T) {
 	}
 }
 
+// The Linux daemon's sleep path (handoff_linux.md 5.10): the tail is acknowledged and the lease
+// released as "lifecycle" before Suspend returns (the daemon releases logind's inhibitor only
+// then); the session stays signed in, idle, and says why. With no segment nothing changes.
+func TestSuspendSettlesAndReleasesBeforeReturning(t *testing.T) {
+	h := newHarness(t, 1000)
+	if snap := h.m.Suspend(t.Context()); snap.State != StateReady || snap.LastError != nil {
+		t.Fatalf("suspend while idle changed the session: %s %+v", snap.State, snap.LastError)
+	}
+	h.connect(t)
+	h.engine.up.Store(3 * mib)
+	snap := h.m.Suspend(t.Context())
+	if snap.State != StateReady || snap.LastError == nil || snap.LastError.Code != "lifecycle_reconfirmation_required" {
+		t.Fatalf("after suspend: %s %+v", snap.State, snap.LastError)
+	}
+	if _, up, _, _ := h.ledger(); up != 3*mib {
+		t.Fatalf("suspend returned before the tail was acknowledged: %d", up)
+	}
+	releases := h.f.releasesSeen()
+	if len(releases) != 1 || releases[0].reason != apiclient.ReleaseLifecycle || h.f.activeLeases() != 0 {
+		t.Fatalf("lease not released as lifecycle before returning: %+v", releases)
+	}
+	if h.engine.stops.Load() == 0 || h.f.logoutHits.Load() != 0 {
+		t.Fatalf("engine stops %d, logouts %d", h.engine.stops.Load(), h.f.logoutHits.Load())
+	}
+}
+
 // Unconfirmed bytes are never discarded: they block reconnecting until acknowledged,
 // and the idle keep-alive replays them on its own.
 func TestUnconfirmedTailBlocksReconnectUntilAcknowledged(t *testing.T) {

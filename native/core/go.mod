@@ -13,6 +13,7 @@ replace asterlink/nodeagent => ../nodeagent
 require asterlink/nodeagent v0.0.0
 
 require (
+	github.com/godbus/dbus/v5 v5.1.0
 	github.com/metacubex/mihomo v0.0.0-00010101000000-000000000000
 	github.com/metacubex/nftables v0.0.0-20260426003805-208c2c1ba2cb
 	github.com/sagernet/netlink v0.0.0-20240612041022-b9a21c07ac6a

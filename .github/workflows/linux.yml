@@ -1,12 +1,15 @@
 name: Linux client CI
 
-# Scope (handoff_linux.md rounds 1-2): the toolchain lock agrees with the repository; the shared Go Core and the test
+# Scope (handoff_linux.md rounds 1-3): the toolchain lock agrees with the repository; the shared Go Core and the test
 # tools build as static CGO-free ELF binaries for linux/amd64 and linux/arm64, link the Linux platform files only, are
 # stripped and release-scrub clean, vet for both architectures and run natively on x64 and arm64 runners.
 # Round 2 adds the CI substitute for real servers (section 11.1): the PRODUCT engine connects inside THROW-AWAY network
 # namespaces (never the runner's own namespace, which keeps its route to GitHub) to a controlled node, and the firewall
 # and resolver variants run inside privileged throw-away containers of the matching distribution. Real machines are not
 # available (handoff_linux.md section 0); what these jobs cannot prove is listed in docs/linux-tun-design.md.
+# Round 3 adds the daemon asterlinkd under REAL systemd: its packaged unit runs inside a privileged throw-away container
+# booted with systemd as PID 1 (start, hardening, SIGTERM, crash restart, ownership, a logind stand-in for sleep), and inside
+# a Rocky Linux 9 virtual machine with SELinux enforcing (docs/linux-daemon.md).
 
 on:
   pull_request:
@@ -205,6 +208,71 @@ jobs:
             artifacts/native-linux/${{ matrix.container }}/**/*.json
             artifacts/native-linux/${{ matrix.container }}/**/*.log
             artifacts/native-linux/${{ matrix.container }}/**/*.txt
+          if-no-files-found: warn
+
+  systemd:
+    name: Linux daemon under systemd (throw-away Ubuntu 24.04 container, systemd as PID 1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Prepare the hash-locked Mihomo lifecycle patch
+        run: python3 scripts/prepare_mihomo.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: native/core/go.sum
+      - name: Download modules as the runner user
+        working-directory: native/core
+        run: go mod download
+      - name: Start, hardening, SIGTERM, crash restart, snapshot during connect, ownership, sleep (L3-02 to L3-05)
+        run: sudo -E env "PATH=$PATH" python3 scripts/test-native-linux.py --suite systemd-container --out artifacts/native-linux/systemd --report artifacts/native-linux/systemd-results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-systemd
+          path: |
+            artifacts/native-linux/systemd-results.json
+            artifacts/native-linux/systemd/**/*.json
+            artifacts/native-linux/systemd/**/*.log
+            artifacts/native-linux/systemd/**/*.txt
+          if-no-files-found: warn
+
+  selinux:
+    name: Linux daemon under systemd with SELinux enforcing (throw-away Rocky Linux 9 VM)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Prepare the hash-locked Mihomo lifecycle patch
+        run: python3 scripts/prepare_mihomo.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: native/core/go.sum
+      - name: Download modules as the runner user
+        working-directory: native/core
+        run: go mod download
+      - name: Install QEMU and cloud-init tooling
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils >/dev/null
+          ls -l /dev/kvm || echo "no /dev/kvm: the VM runs under TCG emulation"
+      - name: Daemon in Rocky Linux 9, SELinux enforcing (L3-06)
+        run: sudo -E env "PATH=$PATH" python3 scripts/test-native-linux.py --suite selinux-vm --out artifacts/native-linux/selinux --report artifacts/native-linux/selinux-results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-selinux
+          path: |
+            artifacts/native-linux/selinux-results.json
+            artifacts/native-linux/selinux/**/*.json
+            artifacts/native-linux/selinux/**/*.log
+            artifacts/native-linux/selinux/**/*.txt
           if-no-files-found: warn
 
   probe:

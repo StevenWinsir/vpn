@@ -22,6 +22,7 @@
       "*!classes*.dex": ["mihomo"]
     },
     "linux": {
+      "*asterlinkd": ["mihomo", "Mihomo", "MIHOMO", "clash", "Clash", "metacubex", "sing-tun"],
       "*asterlink-core": ["mihomo", "Mihomo", "MIHOMO", "clash", "Clash", "metacubex", "sing-tun"]
     }
   }

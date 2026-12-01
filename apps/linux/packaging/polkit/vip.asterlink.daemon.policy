@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Installed by the AsterLink package (handoff_linux.md 6.2, D4) to /usr/share/polkit-1/actions/.
+     asterlinkd asks whether a caller may use it without a password prompt: yes for the user of the
+     active local desktop session, no for everyone else (SSH logins and inactive sessions use root or
+     the asterlink group). The message is customer copy. -->
+<policyconfig>
+  <vendor>AsterLink</vendor>
+  <action id="vip.asterlink.daemon.control">
+    <description>使用 AsterLink</description>
+    <message>使用 AsterLink 连接网络需要授权</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+</policyconfig>
