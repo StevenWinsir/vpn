@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package linuxd
 
 import (
@@ -617,5 +619,20 @@ func TestListenRefusesALiveSocketAndReplacesAStaleOne(t *testing.T) {
 	}
 	if _, err := Listen(path); err == nil {
 		t.Fatal("a regular file was replaced")
+	}
+}
+
+// A front end sends its next mutating command the moment it reads an answer: the slot must already
+// be free then (the first Linux CI run found select_node answered busy right after login).
+func TestNextCommandRightAfterAnAnswerIsNotBusy(t *testing.T) {
+	w := newWorld(t, testapi.Options{})
+	c := w.admitted(userCLI, ClientCLI)
+	w.signIn(c)
+	w.waitFor("catalog", func() bool { return w.manager.Snapshot().CatalogRevision != "" })
+	for i := range 100 {
+		command := []string{"disconnect", "refresh_catalog"}[i%2]
+		if r := c.call(command, w.manager.Generation(), nil); code(r) == CodeBusy {
+			t.Fatalf("round %d: %s answered busy right after the previous answer", i, command)
+		}
 	}
 }

@@ -306,26 +306,30 @@ func (d *Daemon) dispatch(c *conn, frame []byte) {
 			return
 		}
 	}
-	ctx := c.ctx
 	if decision.Mutating {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithCancel(c.ctx)
-		defer cancel()
-		if !d.sessions.TryBegin(c.id, cancel) {
-			_ = d.reply(c, response(request, nil, failure(CodeBusy)))
-			return
-		}
-		defer d.sessions.End()
-		// The owner may have changed while this command waited for nothing: check again inside the slot.
-		if code := d.sessions.Access(c.peer.UID, d.cfg.Core.SignedIn()); code != "" {
-			_ = d.reply(c, response(request, nil, failure(code)))
-			return
-		}
+		_ = d.reply(c, d.mutate(c, request, frame))
+		return
+	}
+	answer, _ := ipc.HandleOne(c.ctx, frame, d.cfg.Info, d.cfg.Core)
+	_ = d.reply(c, answer)
+}
+
+// mutate runs one mutating command inside the slot and returns its answer. The slot (and the owner
+// record) is settled before the caller replies: a front end that sends its next command the moment
+// it reads this answer (select_node right after login) must find the slot free.
+func (d *Daemon) mutate(c *conn, request ipc.Request, frame []byte) ipc.Response {
+	ctx, cancel := context.WithCancel(c.ctx)
+	defer cancel()
+	if !d.sessions.TryBegin(c.id, cancel) {
+		return response(request, nil, failure(CodeBusy))
+	}
+	defer d.sessions.End()
+	// The owner may have changed since the first check: check again inside the slot.
+	if code := d.sessions.Access(c.peer.UID, d.cfg.Core.SignedIn()); code != "" {
+		return response(request, nil, failure(code))
 	}
 	answer, _ := ipc.HandleOne(ctx, frame, d.cfg.Info, d.cfg.Core)
-	if decision.Mutating {
-		d.cfg.Log.Info("connection %d: %s by uid %d: %s", c.id, request.Command, c.peer.UID, outcome(answer))
-	}
+	d.cfg.Log.Info("connection %d: %s by uid %d: %s", c.id, request.Command, c.peer.UID, outcome(answer))
 	switch request.Command {
 	case ipc.CmdLogin:
 		if d.cfg.Core.SignedIn() {
@@ -338,7 +342,7 @@ func (d *Daemon) dispatch(c *conn, frame []byte) {
 		d.sessions.SignedOut()
 		d.cfg.Log.Info("connection %d: uid %d signed out", c.id, c.peer.UID)
 	}
-	_ = d.reply(c, answer)
+	return answer
 }
 
 // endHeld settles and signs out the session c held, taking the slot from whatever runs.
