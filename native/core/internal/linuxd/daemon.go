@@ -323,6 +323,9 @@ func (d *Daemon) dispatch(c *conn, frame []byte) {
 		}
 	}
 	answer, _ := ipc.HandleOne(ctx, frame, d.cfg.Info, d.cfg.Core)
+	if decision.Mutating {
+		d.cfg.Log.Info("connection %d: %s by uid %d: %s", c.id, request.Command, c.peer.UID, outcome(answer))
+	}
 	switch request.Command {
 	case ipc.CmdLogin:
 		if d.cfg.Core.SignedIn() {
@@ -392,6 +395,21 @@ func (d *Daemon) Shutdown(ctx context.Context) {
 	case <-done:
 	case <-ctx.Done():
 	}
+}
+
+// outcome is the stable code a command ended with ("ok" when none): for the journal, which an
+// operator reads to learn why a connection failed. Only the code; never the snapshot.
+func outcome(r ipc.Response) string {
+	if r.Error != nil {
+		return r.Error.Code
+	}
+	var result struct {
+		ActionError *ipc.Error `json:"action_error"`
+	}
+	if json.Unmarshal(r.Result, &result) == nil && result.ActionError != nil {
+		return result.ActionError.Code
+	}
+	return "ok"
 }
 
 func response(r ipc.Request, result any, failure *ipc.Error) ipc.Response {

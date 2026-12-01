@@ -10,11 +10,13 @@ StartLimitIntervalSec=120
 StartLimitBurst=10
 
 [Service]
+# /usr/libexec, not /usr/lib/asterlink: on SELinux systems a program there is labelled bin_t, so systemd starts the
+# daemon in the ordinary unconfined service domain; under /usr/lib it is lib_t and would run in init_t (round 3, L3-06).
 Type=notify
 NotifyAccess=main
-ExecStart=/usr/lib/asterlink/asterlinkd
+ExecStart=/usr/libexec/asterlink/asterlinkd
 # The one network recovery entry also runs after every stop and every crash.
-ExecStopPost=/usr/lib/asterlink/asterlinkd --recover-network
+ExecStopPost=/usr/libexec/asterlink/asterlinkd --recover-network
 Restart=on-failure
 RestartSec=2
 TimeoutStartSec=30

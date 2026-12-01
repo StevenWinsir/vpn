@@ -235,6 +235,7 @@
 
 - 类型为 notify：就绪通知用纯 Go 实现，不引入 CGO；崩溃后自动重启并设置退避；停止后执行网络恢复；`WantedBy=multi-user.target`。开机时只启动守护进程，**不登录也不连接**（除非用户按 D3 开启了自动连接）。
 - 能力边界只保留 CAP_NET_ADMIN、CAP_NET_RAW、CAP_NET_BIND_SERVICE，以及改写 resolv.conf 所需的最小文件权限。加固项逐条实测，任何一条都不能阻断 DNS、路由、nftables 或 D-Bus 操作。候选包括：NoNewPrivileges、ProtectHome、PrivateTmp、限制地址族为 UNIX/INET/INET6/NETLINK、ProtectKernelModules。实测结论写进记录。
+  - （第 3 轮确定）边界集合另加 CAP_SYS_PTRACE：判定对端程序要读取其他用户进程的 `/proc/<pid>/exe`，内核按 ptrace 读访问检查，没有它只能认 root。系统调用过滤拒绝 `ptrace`、`process_vm_readv/writev`、`kcmp` 和整个 `@debug` 组，所以它只剩读 /proc 链接这一种用途。不设 ProtectKernelTunables（会挡住守卫写 `src_valid_mark`）；ProtectSystem 只能取 `true`（静态 resolv.conf 在 /etc 内原子替换）。完整列表与理由见 `docs/linux-daemon.md` 第 5 节。
 - SELinux（RHEL、Fedora 强制模式）和 AppArmor（Ubuntu）下不提供自定义策略，但在强制模式下验收必须通过；失败时记录 AVC 拒绝信息，再决定处理方式。
 
 ### 6.2 本机控制通道
@@ -242,6 +243,7 @@
 - 套接字 `/run/asterlink/control.sock`，目录 0755，套接字 0666：权限由守护进程自己判定，不依赖文件权限。启动时如果发现同名的陈旧套接字，先确认没有守护进程在监听，再替换；如果有，就拒绝启动。
 - 对端身份**只取自内核**：SO_PEERCRED 提供 uid、gid、pid；可执行文件取自 `/proc/<pid>/exe`。纵深防御要求对端程序必须是已安装的 `asterlink` 或 GUI 二进制；同 uid 进程注入或冒充的问题无法根治，在已知边界里写明（与 Windows 文档第 8 节同口径）。
 - 授权按 D4 执行。polkit 调用走纯 Go 的 D-Bus 实现，动作 ID 写进安装包中的 polkit 策略文件。
+  - （第 3 轮确定）root 不做程序检查（root 能替换任何文件）；非 root 先查程序，再查组，最后问 polkit（动作 `vip.asterlink.daemon.control`，只对活动的本地会话放行）。D-Bus 库为 godbus/dbus v5（纯 Go）。
 - 首帧限制在 4 KiB，单帧上限沿用 Core 的逐命令上限表；帧格式错误时回一个错误后断开连接；每个 uid 的并发连接数设上限，防止本地占满连接。
 
 ### 6.3 命令策略
@@ -250,6 +252,7 @@
   - **登录目标锁定**：`api_base` 和 `channel` 必须等于构建时通过 ldflags 编进守护进程的值（来自 `apps/linux/.env` 的 `APP_ENV`、`API_BASE_URL`），不一致时拒绝。与 Windows 的 CommandPolicy 一致，前端不能决定密码发往哪里。
   - **设备 ID 为机器级**：存放在 `/var/lib/asterlink/device-id`，安装时生成，可读但不可写。登录载荷中的 `device_id` 必须等于它，所以命令行和 GUI 在同一台机器上只占一个设备名额。
 - 守护进程自有命令使用独立的命令名前缀（例如 daemon_hello、daemon_status、remember、autoconnect），由守护进程自己解码，不进入 Core 的命令表。daemon_hello 返回守护进程版本、协议版本、会话模式（随 GUI 持有或常驻）和所有者 uid。
+  - （第 3 轮确定）首帧必须是 `daemon_hello`（载荷 `app_version` 与角色 `client`=cli/gui；非 root 调用方的角色必须与其已安装程序一致），回复另含机器级设备 ID、API 地址和渠道，供前端组装登录载荷；`daemon_status` 返回同样内容。login 的 `app_version` 也必须等于守护进程版本。Core 的 `shutdown` 只结束该前端自己的连接。第 3 轮只实现 `daemon_hello`、`daemon_status`；`remember`、`autoconnect` 属于第 4 轮。
 
 ### 6.4 所有权与并发
 
@@ -348,7 +351,8 @@
 
 ### 9.1 安装后的文件布局
 
-- `/usr/lib/asterlink/asterlinkd`、`/usr/bin/asterlink`、`/usr/lib/asterlink/gui/`（GUI 单文件及其资源）
+- `/usr/libexec/asterlink/asterlinkd`、`/usr/bin/asterlink`、`/usr/lib/asterlink/gui/`（GUI 单文件及其资源）
+  - （第 3 轮更正）守护进程原定 `/usr/lib/asterlink/asterlinkd`。Rocky 9（SELinux 强制）实测：该位置的文件标签是 `lib_t`，systemd 不切换域，守护进程以 `init_t` 运行，访问网络被拒。`/usr/libexec` 下标签为 `bin_t`，进入普通的 `unconfined_service_t`；Debian 12 起 /usr/libexec 也是合规位置。
 - 系统集成文件：systemd 单元、polkit 策略、NetworkManager 片段、desktop 文件、各尺寸图标
 - 用户组 `asterlink`（安装时创建，不自动加入任何用户；指南说明怎样手动加入）
 

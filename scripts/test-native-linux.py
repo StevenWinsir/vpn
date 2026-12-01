@@ -126,8 +126,8 @@ def run_foundation():
             key, _, value = line.partition('=')
             directives.setdefault(key.strip(), value.strip())
     caps = set(directives.get('CapabilityBoundingSet', '').split())
-    unit_ok = (directives.get('Type') == 'notify' and directives.get('ExecStart') == '/usr/lib/asterlink/asterlinkd'
-               and directives.get('ExecStopPost') == '/usr/lib/asterlink/asterlinkd --recover-network' and directives.get('Restart') == 'on-failure'
+    unit_ok = (directives.get('Type') == 'notify' and directives.get('ExecStart') == '/usr/libexec/asterlink/asterlinkd'
+               and directives.get('ExecStopPost') == '/usr/libexec/asterlink/asterlinkd --recover-network' and directives.get('Restart') == 'on-failure'
                and caps == {'CAP_NET_ADMIN', 'CAP_NET_RAW', 'CAP_NET_BIND_SERVICE', 'CAP_SYS_PTRACE'} and '@debug' in directives.get('SystemCallFilter', '')
                and directives.get('WantedBy') == 'multi-user.target' and directives.get('NoNewPrivileges') == 'yes'
                and int(directives.get('OOMScoreAdjust', '0')) < 0 and directives.get('ProtectKernelTunables') is None)

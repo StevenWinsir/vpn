@@ -38,7 +38,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 PACKAGING = ROOT / 'apps' / 'linux' / 'packaging'
 UNIT = '/usr/lib/systemd/system/asterlinkd.service'
 DROPIN = Path('/etc/systemd/system/asterlinkd.service.d/50-netsim.conf')
-DAEMON = Path('/usr/lib/asterlink/asterlinkd')
+DAEMON = Path('/usr/libexec/asterlink/asterlinkd')
 CLI, GUI = Path('/usr/bin/asterlink'), Path('/usr/lib/asterlink/gui/AsterLink')
 STRAY = Path('/usr/local/bin/asterlink-copy')
 POLKIT_ACTION = Path('/usr/share/polkit-1/actions/vip.asterlink.daemon.policy')
@@ -173,7 +173,7 @@ class Run:
         (self.out / 'admit-delay').write_text('%s\n' % seconds)
 
     def install(self):
-        for path in (DAEMON.parent, GUI.parent, DROPIN.parent, Path(UNIT).parent):
+        for path in (DAEMON.parent, GUI.parent, DROPIN.parent, Path(UNIT).parent, CLI.parent, STRAY.parent):
             path.mkdir(parents=True, exist_ok=True)
         # Plain copies (no metadata, so no copied SELinux label), then the labels a package install would give them.
         installed = [(self.tools / 'asterlinkd', DAEMON, 0o755), (PACKAGING / 'systemd' / 'asterlinkd.service', Path(UNIT), 0o644)]
@@ -311,7 +311,8 @@ class Run:
         exit_seen = self.whoami()
         self.record('L3-02.connect', connected and exit_seen == OUT4,
                     'login %s, select %s, connect %s in %.1f s; the web site sees %r (the node is %s)' % (
-                        action(login) or 'ok', action(select) or 'ok', action(connect) or 'ok', time.time() - began, exit_seen, OUT4))
+                        action(login) or 'ok', action(select) or 'ok', action(connect) or 'ok', time.time() - began, exit_seen, OUT4)
+                    + ('' if connected else '; node log: %s' % (self.out / 'node.log').read_text(errors='replace').strip().splitlines()[-1:]))
         if not connected:
             client.close()
             return
@@ -466,7 +467,7 @@ class Run:
         probe.close()
         self.record('L3-04.held', (held.get('result') or {}).get('state') == 'connected' and ended and after.get('active_leases') == 0 and state == 'signed_out',
                     'desktop app session connected, then its connection closed: signed out %s, active leases %d, releases %s, daemon state %s' % (
-                        ended, after.get('active_leases', -1), [r['reason'] for r in after.get('releases', [])][-2:], state))
+                        ended, after.get('active_leases', -1), [r['reason'] for r in after.get('releases') or []][-2:], state))
         self.record('L3-04.polkit', False, 'the polkit grant needs an active local desktop session, which a CI machine does not have; the decision '
                     'logic is unit-tested (TestPeerAuthorization); real desktops are re-test R-08', status='BLOCKED')
 
@@ -489,7 +490,7 @@ class Run:
         report = json.loads((self.out / 'logind.json').read_text())
         state = self.api_state()
         snap = client.snapshot()
-        releases = [r for r in state.get('releases', []) if r['reason'] == 'lifecycle']
+        releases = [r for r in state.get('releases') or [] if r['reason'] == 'lifecycle']
         released_at = report.get('released_at', '')
         order_ok = bool(releases) and releases[-1]['at'] <= released_at and state.get('last_report_at', '') <= released_at
         self.record('L3-05.sleep', report.get('active_delay_inhibitors_at_trigger') == 1 and report.get('released_in_time') and order_ok
@@ -509,7 +510,9 @@ class Run:
         pid = show('MainPID').get('MainPID', '0')
         context = Path('/proc/%s/attr/current' % pid).read_text().strip('\x00\n') if Path('/proc/%s/attr/current' % pid).exists() else '?'
         label = subprocess.run(['ls', '-Z', str(DAEMON)], capture_output=True, text=True).stdout.split()
-        self.record('L3-06.enforcing', mode == 'Enforcing', 'getenforce: %s; daemon domain %s; binary label %s' % (mode, context, label[0] if label else '?'))
+        # A service started from a bin_t program runs in unconfined_service_t; init_t would mean systemd did not switch domains
+        # (the program's label is wrong for a service), which is what the first run found under /usr/lib/asterlink.
+        self.record('L3-06.enforcing', mode == 'Enforcing' and ':unconfined_service_t:' in context, 'getenforce: %s; daemon domain %s; binary label %s' % (mode, context, label[0] if label else '?'))
         return mode
 
     def avc(self):
@@ -541,8 +544,10 @@ class Run:
         self.out.mkdir(parents=True, exist_ok=True)
         self.topo = ns.Topology(self.out, self.tools, ipv6=False, node_v6=False, docker=False)
         try:
-            self.topo.up()
+            # The machine's resolver first: `ip netns exec` binds each namespace's resolv.conf over /etc/resolv.conf, and
+            # replacing that file (or unmounting Docker's bind mount) afterwards would take the node's resolver away.
             self.resolver()
+            self.topo.up()
             self.install()
             if not self.start_api():
                 self.record('systemd.api', False, 'the miniature API did not start (see api.log)')
@@ -556,13 +561,17 @@ class Run:
             if not self.l302_start():
                 return
             mode = self.l306_selinux() if self.args.machine == 'vm' else None
-            self.l302_connect_and_stop()
-            self.l302_crash()
-            self.l303_snapshot_during_connect()
-            self.l304_users_and_ownership()
+            phases = [self.l302_connect_and_stop, self.l302_crash, self.l303_snapshot_during_connect, self.l304_users_and_ownership]
             if sleep_test:
-                self.l305_sleep()
-            self.journal_scan()
+                phases.append(self.l305_sleep)
+            for phase in phases + [self.journal_scan]:
+                # One phase's failure is recorded and the run goes on: later phases and the AVC scan still give evidence.
+                try:
+                    if phase not in (self.journal_scan,) and show('SubState').get('SubState') != 'running':
+                        systemctl('start', 'asterlinkd', timeout=90)
+                    phase()
+                except Exception as error:  # noqa: BLE001 - recorded as a failure of that phase
+                    self.record('systemd.%s' % phase.__name__, False, 'the phase raised %s: %s' % (type(error).__name__, str(error)[:300]))
             if self.args.machine == 'vm':
                 denials = self.avc()
                 self.record('L3-06.avc', mode == 'Enforcing' and not denials,
