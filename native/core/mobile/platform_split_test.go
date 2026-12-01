@@ -17,12 +17,13 @@ func TestAndroidBuildLinksOnlyAndroidPlatformFiles(t *testing.T) {
 		ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled = "android", arch, true
 		for dir, want := range map[string]struct{ in, out []string }{
 			"../internal/engine": {
-				in:  []string{"platform_android.go", "sysdns_android.go", "ipv6_android.go", "sysdns_common.go", "mihomo.go", "config.go", "tunspec.go", "tunfd_unix.go"},
-				out: []string{"platform_unix.go", "sysdns.go", "ipv6_route.go", "platform_windows.go", "sysdns_windows.go", "ipv6_windows.go"},
+				in: []string{"platform_android.go", "sysdns_android.go", "ipv6_android.go", "sysdns_common.go", "mihomo.go", "config.go", "tunspec.go", "tunfd_unix.go", "hooks_other.go"},
+				out: []string{"platform_darwin.go", "sysdns_darwin.go", "ipv6_route_darwin.go", "platform_windows.go", "sysdns_windows.go", "ipv6_windows.go",
+					"platform_linux.go", "sysdns_linux.go", "ipv6_linux.go", "platform_other.go"},
 			},
 			"../internal/network": {
 				in:  []string{"network_android.go", "host.go", "network.go"},
-				out: []string{"network_other.go", "network_darwin.go", "network_windows.go"},
+				out: []string{"network_other.go", "network_darwin.go", "network_windows.go", "network_linux.go"},
 			},
 		} {
 			pkg, err := ctx.ImportDir(dir, 0)
@@ -39,7 +40,7 @@ func TestAndroidBuildLinksOnlyAndroidPlatformFiles(t *testing.T) {
 					t.Errorf("android/%s %s: %s must not be linked", arch, dir, f)
 				}
 			}
-			for _, f := range []string{"sysdns_test.go", "ipv6_route_test.go"} {
+			for _, f := range []string{"sysdns_darwin_test.go", "ipv6_route_darwin_test.go"} {
 				if slices.Contains(pkg.TestGoFiles, f) {
 					t.Errorf("android/%s %s: the macOS test %s would run on Android", arch, dir, f)
 				}
@@ -59,25 +60,51 @@ func TestAndroidBuildLinksOnlyAndroidPlatformFiles(t *testing.T) {
 			t.Errorf("tags %v: tuntest.go linked=%v", tags, linked)
 		}
 	}
-	// The desktop builds keep their own files.
-	for goos, files := range map[string][]string{
-		"darwin":  {"platform_unix.go", "sysdns.go", "ipv6_route.go"},
-		"windows": {"platform_windows.go", "sysdns_windows.go", "ipv6_windows.go"},
-		"linux":   {"platform_unix.go", "sysdns.go", "ipv6_route.go"},
+	// The desktop builds keep their own files, and only their own (handoff_linux.md 5.1: before
+	// round 2 Linux silently linked the macOS networksetup DNS capture and the do-nothing network
+	// placeholder).
+	for goos, want := range map[string]struct{ engine, engineOut, network, networkOut []string }{
+		"darwin": {
+			engine:     []string{"platform_darwin.go", "sysdns_darwin.go", "ipv6_route_darwin.go", "hooks_other.go"},
+			engineOut:  []string{"platform_linux.go", "sysdns_linux.go", "ipv6_linux.go", "platform_other.go"},
+			network:    []string{"network_darwin.go"},
+			networkOut: []string{"network_other.go", "network_linux.go"},
+		},
+		"windows": {
+			engine:     []string{"platform_windows.go", "sysdns_windows.go", "ipv6_windows.go", "hooks_other.go"},
+			engineOut:  []string{"platform_darwin.go", "platform_linux.go", "platform_other.go"},
+			network:    []string{"network_windows.go"},
+			networkOut: []string{"network_other.go", "network_linux.go"},
+		},
+		"linux": {
+			engine:     []string{"platform_linux.go", "sysdns_linux.go", "ipv6_linux.go", "linuxcheck.go"},
+			engineOut:  []string{"platform_darwin.go", "sysdns_darwin.go", "ipv6_route_darwin.go", "hooks_other.go", "platform_other.go", "platform_android.go"},
+			network:    []string{"network_linux.go", "linuxroutes.go"},
+			networkOut: []string{"network_other.go", "network_darwin.go", "network_android.go"},
+		},
 	} {
-		ctx := build.Default
-		ctx.GOOS, ctx.GOARCH = goos, "arm64"
-		pkg, err := ctx.ImportDir("../internal/engine", 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, f := range files {
-			if !slices.Contains(pkg.GoFiles, f) {
-				t.Errorf("%s lost %s", goos, f)
+		for _, arch := range []string{"arm64", "amd64"} {
+			ctx := build.Default
+			ctx.GOOS, ctx.GOARCH = goos, arch
+			for _, dir := range []struct {
+				path    string
+				in, out []string
+			}{{"../internal/engine", want.engine, want.engineOut}, {"../internal/network", want.network, want.networkOut}} {
+				pkg, err := ctx.ImportDir(dir.path, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, f := range dir.in {
+					if !slices.Contains(pkg.GoFiles, f) {
+						t.Errorf("%s/%s %s lost %s", goos, arch, dir.path, f)
+					}
+				}
+				for _, f := range dir.out {
+					if slices.Contains(pkg.GoFiles, f) {
+						t.Errorf("%s/%s %s links %s", goos, arch, dir.path, f)
+					}
+				}
 			}
-		}
-		if slices.Contains(pkg.GoFiles, "platform_android.go") {
-			t.Errorf("%s links the Android platform file", goos)
 		}
 	}
 }

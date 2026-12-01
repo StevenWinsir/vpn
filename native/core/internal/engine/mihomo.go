@@ -150,6 +150,15 @@ func (e *Mihomo) Start(ctx context.Context, profile managed.Profile) error {
 		e.stopLocked()
 		return fmt.Errorf("%w: %w", managed.ErrTunnelFailed, err)
 	}
+	// Linux: what the Core itself installs around the device (guard, firewall allowance) goes in
+	// first and is recorded for recovery; a no-op elsewhere (hooks_other.go).
+	if err := e.beforeTun(running); err != nil {
+		e.stopLocked()
+		if errors.Is(err, managed.ErrTunBusy) || errors.Is(err, managed.ErrNetworkRestore) {
+			return err
+		}
+		return fmt.Errorf("%w: %w", managed.ErrTunnelFailed, err)
+	}
 	listener.ReCreateTun(running, tunnel.Tunnel)
 
 	deadline := time.Now().Add(e.StartTimeout)
@@ -341,6 +350,7 @@ func (e *Mihomo) stopLocked() {
 	// Android: the listener closed the VPN descriptor it owned; one it never took is closed
 	// here, so the interface disappears either way.
 	releaseTun()
+	e.afterTun()
 	closeFlows()
 	executor.Shutdown()
 	if e.home != "" {

@@ -62,6 +62,11 @@ type options struct {
 	ntpHost       string
 	udpReject     bool
 	killTest      bool
+	// Linux (handoff_linux.md 11.1): the CI topology has no internet, so the readiness probe,
+	// the egress echo and the on-link resolver are controlled services of the topology.
+	whoamiURL string
+	lanDNS    string
+	stateDir  string
 }
 
 // Reference values taken before the tunnel exists, used by the round-6 cases.
@@ -93,8 +98,13 @@ func main() {
 	soakInterval := flag.Int("soak-interval", 30, "seconds between soak samples")
 	killTest := flag.Bool("kill-test", false, "Windows: also hard-kill a connected child process and require the adapter, routes and filters to vanish")
 	hold := flag.Bool("hold", false, "internal: connect, print READY, wait to be killed (used by --kill-test)")
+	verifyURL := flag.String("verify-url", "", "readiness probe URLs (comma-separated) instead of the Core's public ones; for topologies without internet")
+	whoamiURL := flag.String("whoami-url", "", "Linux: URL answering the caller's address; a control-plane dial to it must arrive from the physical address")
+	lanDNS := flag.String("lan-dns", "", "Linux: the on-link resolver; a raw query to it must be answered by the tunnel's resolver")
+	stateDir := flag.String("state-dir", "", "Linux: recovery record directory (default the Core's /var/lib/asterlink)")
 	flag.Parse()
-	opts := options{probe: *probe, probe6: *probe6, udpEcho: *udpEcho, apiHost: *apiHost, ntpHost: *ntpHost, udpReject: *udpReject, killTest: *killTest}
+	opts := options{probe: *probe, probe6: *probe6, udpEcho: *udpEcho, apiHost: *apiHost, ntpHost: *ntpHost, udpReject: *udpReject, killTest: *killTest,
+		whoamiURL: *whoamiURL, lanDNS: *lanDNS, stateDir: *stateDir}
 
 	if !*allow {
 		fail("BLOCKED: pass --allow-network-changes on a machine you control; this changes routes and DNS")
@@ -118,6 +128,10 @@ func main() {
 	go func() { <-signals; cancel() }()
 
 	eng := engine.New()
+	if *verifyURL != "" {
+		eng.Probes = strings.Split(*verifyURL, ",")
+	}
+	platformSetup(opts)
 	profile := managed.Profile{NodeID: "tuntest", Version: "tuntest", Proxy: proxy}
 	// Whatever happens below, the tunnel is closed and the control-plane binding released.
 	defer func() { _ = eng.Stop(); network.Default.Clear() }()
@@ -389,6 +403,9 @@ type snapshot struct {
 	Proxy string
 	// Err is set when the state could not be read; a comparison against it is meaningless.
 	Err string
+	// Sections (Linux) are normalised command outputs: policy rules, every routing table,
+	// links, addresses, nftables, iptables, firewalld and the resolver configuration.
+	Sections map[string][]string
 }
 
 // baselineSnapshot is the machine state before the tunnel existed.

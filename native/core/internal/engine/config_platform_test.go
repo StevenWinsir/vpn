@@ -147,3 +147,38 @@ func TestQUICIsRejectedBeforeTheNode(t *testing.T) {
 		}
 	}
 }
+
+// The Linux document adds exactly the device, the Core's own policy table and rule range, and the
+// link-local exclusion (handoff_linux.md 5.2, 5.9); stack, hijack and routing stay the macOS ones.
+func TestLinuxTemplateAddsDeviceTableAndMetadataExclusionOnly(t *testing.T) {
+	linux, err := buildConfig(sampleProfile("n", nil), "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	darwin, err := buildConfig(sampleProfile("n", nil), "darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgL, err := executor.ParseWithBytes(linux)
+	if err != nil {
+		t.Fatalf("pinned core rejected the Linux template: %v", err)
+	}
+	cfgD, err := executor.ParseWithBytes(darwin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, d := cfgL.General.Tun, cfgD.General.Tun
+	if l.Device != LinuxTunName || len(l.Device) > 15 {
+		t.Fatalf("device %q", l.Device)
+	}
+	if l.IPRoute2TableIndex != LinuxRouteTable || l.IPRoute2RuleIndex != LinuxRuleIndex || LinuxGuardRule >= LinuxRuleIndex {
+		t.Fatalf("table/rule %d/%d guard %d", l.IPRoute2TableIndex, l.IPRoute2RuleIndex, LinuxGuardRule)
+	}
+	if len(l.RouteExcludeAddress) != 1 || l.RouteExcludeAddress[0].String() != linuxMetadataNet4 {
+		t.Fatalf("route-exclude-address %v", l.RouteExcludeAddress)
+	}
+	if l.StrictRoute || l.AutoRedirect || l.Stack != d.Stack || l.AutoRoute != d.AutoRoute || !l.AutoDetectInterface ||
+		len(l.DNSHijack) != len(d.DNSHijack) || len(l.Inet4Address) != len(d.Inet4Address) {
+		t.Fatalf("Linux diverged beyond device/table/exclusion:\nlinux  %+v\ndarwin %+v", l, d)
+	}
+}

@@ -67,6 +67,14 @@ var messages = map[string]string{
 	"connection_not_found":              "连接已失效，请重新连接",
 	"connection_expired":                "连接已失效，请重新连接",
 	"grant_required":                    "当前版本不支持该线路，请升级到最新版本",
+	// Linux preflight (handoff_linux.md 5.2).
+	"tun_permission":         "权限不足，无法建立连接，请通过 AsterLink 系统服务连接",
+	"tun_device_missing":     "系统缺少虚拟网卡支持（/dev/net/tun），无法建立连接",
+	"os_unsupported":         "当前系统版本过低，需要 Linux 4.18 或更高版本",
+	"firewall_unavailable":   "系统缺少 nftables 网络支持，无法建立连接",
+	"tun_in_use":             "另一个 AsterLink 连接正在运行，请先断开",
+	"network_restore_failed": "上次连接留下的网络设置未能自动恢复，请检查 /etc/resolv.conf 后重试，或联系客服",
+	"dns_unsupported":        "无法配置系统 DNS，请确认 systemd-resolved 或 NetworkManager 运行正常",
 }
 
 // Message returns the Chinese text for code, or a generic line for unknown codes.

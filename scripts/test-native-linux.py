@@ -13,6 +13,15 @@ Implemented suites (round 1):
     * `go vet ./...` for linux/amd64 and linux/arm64
     * on a Linux host of the same architecture: `asterlink-core --version` prints the version and no engine revision,
       and the probe's own unit tests run
+  netsim (round 2; Linux only, root and --allow-network-changes; CI runners or throw-away containers only)
+    * the CI substitute of handoff_linux.md 11.1 (scripts/linux/netsim_suite.py): a server topology in throw-away
+      namespaces where the PRODUCT engine connects to a controlled node: forwarding, bound control plane, DNS, IPv6
+      (IPv4-only, dual stack with and without node IPv6), snapshot equality after disconnect, kill -9 recovery,
+      a 10-minute SSH-like session and web service, cloud metadata, Docker-like forwarding, rp_filter=1, throughput.
+      --firewall ufw|firewalld|nftables|iptables-legacy adds that firewall (used inside containers, see container)
+  dns (round 2; inside a throw-away container prepared for one mechanism): --dns resolved|networkmanager|static
+  container (round 2; Linux runner with Docker): builds the tools once and runs one netsim firewall variant or one
+    dns mechanism inside a privileged container of the matching distribution (--container NAME, see CONTAINERS)
   probe (Linux only, root and --allow-network-changes; CI runners only)
     * builds a throw-away namespace topology (an 'internet' namespace with the controlled node, a traffic sink and
       an on-link 'router' resolver; a 'server' namespace whose only interface leads there) and runs
@@ -39,6 +48,8 @@ LINUX = ROOT / 'apps' / 'linux'
 sys.path.insert(0, str(ROOT / 'scripts'))
 import linux_native  # noqa: E402
 import native_env  # noqa: E402
+sys.path.insert(0, str(ROOT / 'scripts' / 'linux'))
+import netsim_suite  # noqa: E402
 
 EXIT_PASS, EXIT_FAIL, EXIT_BLOCKED = 0, 1, 3
 results = []
@@ -93,6 +104,11 @@ def run_foundation():
         record('env.example', set(values) == set(native_env.ALLOWED), 'accepted: ' + ', '.join(sorted(values)))
     except native_env.EnvError as error:
         record('env.example', False, str(error))
+    # handoff_linux.md 5.8: the network managers leave the Core's device alone (packaged in round 5).
+    nm = (LINUX / 'packaging' / 'networkmanager' / '90-asterlink.conf').read_text()
+    networkd = (LINUX / 'packaging' / 'systemd-networkd' / '10-asterlink.network').read_text()
+    record('packaging.unmanaged', 'unmanaged-devices=interface-name:asterlink*' in nm and 'Name=asterlink*' in networkd
+           and 'Unmanaged=yes' in networkd, 'NetworkManager and systemd-networkd fragments mark asterlink* unmanaged')
     strip = lambda text: [line for line in text.splitlines() if line and not line.startswith('#')]
     macos = (ROOT / 'apps' / 'macos' / '.env.example').read_text()
     record('env.same_keys_as_macos', strip(macos) == strip((LINUX / '.env.example').read_text()), 'public build values identical to macOS')
@@ -117,14 +133,28 @@ def load_build_script():
     return module
 
 
+# handoff_linux.md 5.1: what a linux build must and must not link (round 1 recorded that it linked the macOS files).
+LINUX_SPLIT = {
+    './internal/network': ({'network_linux.go', 'linuxroutes.go', 'network.go'}, {'network_other.go', 'network_darwin.go', 'network_android.go'}),
+    './internal/engine': ({'platform_linux.go', 'sysdns_linux.go', 'ipv6_linux.go', 'linuxcheck.go'},
+                          {'platform_darwin.go', 'sysdns_darwin.go', 'ipv6_route_darwin.go', 'hooks_other.go', 'platform_other.go', 'platform_android.go'}),
+}
+
+
 def run_core(args):
     if not shutil.which('go'):
         record('go.toolchain', False, 'go not found; nothing was built', status='BLOCKED')
         return
-    listed = go_run(['list', '-f', '{{join .GoFiles " "}}', './internal/network', './internal/engine', './cmd/asterlink-core'])
-    record('split.linux_today', listed.returncode == 0,
-           'linux/amd64 selects (round 2 replaces the macOS/placeholder ones): ' + ' | '.join(listed.stdout.split('\n')[:3]).strip()
-           if listed.returncode == 0 else listed.stderr[-600:])
+    for arch in linux_native.ARCHES:
+        problems = []
+        for package, (must, never) in LINUX_SPLIT.items():
+            listed = go_run(['list', '-f', '{{join .GoFiles " "}}', package], arch)
+            files = set(listed.stdout.split())
+            if listed.returncode != 0:
+                problems.append('%s: %s' % (package, listed.stderr[-300:]))
+            problems += ['%s lacks %s' % (package, f) for f in sorted(must - files)]
+            problems += ['%s links %s' % (package, f) for f in sorted(never & files)]
+        record('split.linux_%s' % arch, not problems, 'linux/%s links the Linux platform files only' % arch if not problems else '; '.join(problems))
 
     build = load_build_script()
     out = Path(args.out).resolve() / 'build' if args.out else Path(tempfile.mkdtemp(prefix='asterlink-linux-build-'))
@@ -155,6 +185,12 @@ def run_core(args):
                'native %s run printed %r (version only, no engine revision)' % (arch, printed))
         tests = subprocess.run(['go', 'test', '-count=1', './cmd/asterlink-linuxprobe'], cwd=linux_native.CORE, capture_output=True, text=True)
         record('probe.unit_tests', tests.returncode == 0, 'DNS encode/parse, snapshot diff, variants' if tests.returncode == 0 else tests.stdout[-1200:])
+        packages = ['./internal/linuxnet', './internal/network', './internal/engine', './internal/managed', './mobile',
+                    './cmd/asterlink-tuntest', './cmd/asterlink-throughput', './cmd/asterlink-linuxnet']
+        tests = subprocess.run(['go', 'test', '-count=1'] + packages, cwd=linux_native.CORE, capture_output=True, text=True)
+        record('platform.unit_tests', tests.returncode == 0,
+               'Linux platform layer unit tests (unprivileged: netlink reads, bound dial, resolver decisions, file capture) %s' % ' '.join(packages)
+               if tests.returncode == 0 else (tests.stdout + tests.stderr)[-1500:])
     else:
         record('core.version_output', False, 'needs a Linux host of the built architecture (this is %s/%s); CI runs it' % (sys.platform, platform.machine()), status='BLOCKED')
 
@@ -376,15 +412,103 @@ def run_probe(args):
                'throw-away namespaces removed; the runner namespace was never changed')
 
 
+# ---------------------------------------------------------------- container (round 2)
+
+APT = 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq >/dev/null && apt-get install -y -qq --no-install-recommends %s >/dev/null'
+DNF = 'dnf -y -q install %s >/dev/null'
+# name: (image, setup shell, inner arguments). Each runs in its own privileged container: the container IS the throw-away
+# machine whose firewall or resolver is configured (handoff_linux.md 11.1); the runner keeps its own configuration. The
+# server topology itself runs in one as well: on the runners /etc/resolv.conf is a link into systemd-resolved's directory,
+# and `ip netns exec` mounts the namespace's file onto the link's TARGET, so a namespace on the runner still looks like a
+# resolved host and reaches the runner's own resolver (first CI run of round 2). The kernel and its TUN are the runner's.
+CONTAINERS = {
+    'fw-ufw': ('ubuntu:24.04', APT % 'python3 iproute2 iptables nftables ufw procps kmod',
+               ['--suite', 'netsim', '--firewall', 'ufw', '--profile', 'short']),
+    'fw-firewalld': ('rockylinux/rockylinux:9', DNF % 'python3 iproute firewalld nftables procps-ng dbus-daemon kmod'
+                     + ' && mkdir -p /run/dbus && dbus-daemon --system --fork',
+                     ['--suite', 'netsim', '--firewall', 'firewalld', '--profile', 'short']),
+    'fw-nftables': ('debian:12', APT % 'python3 iproute2 nftables procps kmod',
+                    ['--suite', 'netsim', '--firewall', 'nftables', '--profile', 'short']),
+    'fw-iptables-legacy': ('ubuntu:22.04', APT % 'python3 iproute2 iptables nftables procps kmod'
+                           + ' && update-alternatives --set iptables /usr/sbin/iptables-legacy >/dev/null'
+                           + ' && update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy >/dev/null',
+                           ['--suite', 'netsim', '--firewall', 'iptables-legacy', '--profile', 'short']),
+    'netsim-ubuntu-24.04': ('ubuntu:24.04', APT % 'python3 iproute2 iptables nftables procps kmod',
+                            ['--suite', 'netsim', '--profile', 'full']),
+    'netsim-ubuntu-22.04': ('ubuntu:22.04', APT % 'python3 iproute2 iptables nftables procps kmod',
+                            ['--suite', 'netsim', '--profile', 'full']),
+    'netsim-short': ('ubuntu:24.04', APT % 'python3 iproute2 iptables nftables procps kmod',
+                     ['--suite', 'netsim', '--profile', 'short']),
+    'dns-resolved': ('ubuntu:24.04', APT % 'python3 iproute2 systemd-resolved dbus kmod'
+                     + '; mkdir -p /run/dbus && dbus-daemon --system --fork'
+                     + ' && (umount /etc/resolv.conf || true) && rm -f /etc/resolv.conf'
+                     + ' && ln -s ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf'
+                     # the package's install script leaves a root-owned copy of the old resolv.conf there; resolved refuses it
+                     + ' && rm -rf /run/systemd/resolve && (/usr/lib/systemd/systemd-resolved >/out/resolved.log 2>&1 &)'
+                     + ' && for i in $(seq 30); do resolvectl status >/dev/null 2>&1 && break; sleep 0.5; done && resolvectl status | head -5',
+                     ['--suite', 'dns', '--dns', 'resolved']),
+    'dns-networkmanager': ('fedora:latest', DNF % 'python3 iproute NetworkManager dbus-daemon kmod'
+                           + ' && mkdir -p /run/dbus /etc/NetworkManager/conf.d && dbus-daemon --system --fork'
+                           + " && printf '[main]\\ndns=default\\nrc-manager=file\\nno-auto-default=*\\n[keyfile]\\n"
+                           + "unmanaged-devices=interface-name:eth0;interface-name:dnshost;interface-name:asterlink0\\n' > /etc/NetworkManager/conf.d/90-asterlink-test.conf"
+                           + ' && (umount /etc/resolv.conf || true) && rm -f /etc/resolv.conf && touch /etc/resolv.conf'
+                           + ' && (NetworkManager --no-daemon >/out/nm.log 2>&1 &) && sleep 4'
+                           + ' && nmcli con add type dummy ifname phys0 con-name phys0 ipv4.method manual ipv4.addresses 10.77.0.2/24'
+                           + ' ipv4.gateway 10.77.0.1 ipv4.dns 10.77.0.53 ipv6.method disabled >/dev/null && nmcli con up phys0 >/dev/null && sleep 2',
+                           ['--suite', 'dns', '--dns', 'networkmanager']),
+    'dns-static': ('debian:12', APT % 'python3 iproute2 kmod'
+                   + " && (umount /etc/resolv.conf || true) && printf 'nameserver 10.77.0.53\\noptions edns0\\n' > /etc/resolv.conf",
+                   ['--suite', 'dns', '--dns', 'static']),
+}
+
+
+def run_container(args):
+    name = args.container
+    if not shutil.which('docker') or not sys.platform.startswith('linux'):
+        record('container.%s' % name, False, 'needs a Linux runner with Docker', status='BLOCKED')
+        return
+    image, setup, inner = CONTAINERS[name]
+    out = Path(args.out or 'artifacts/native-linux/container-' + name).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    tools = netsim_suite.build_tools(out, host_arch(), linux_native)
+    script = 'set -e; %s; PYTHONDONTWRITEBYTECODE=1 python3 /src/scripts/test-native-linux.py %s --tools /tools --allow-network-changes ' \
+             '--out /out/run --report /out/inner-results.json' % (setup, ' '.join(inner))
+    command = ['docker', 'run', '--rm', '--privileged', '-v', '%s:/src:ro' % ROOT, '-v', '%s:/tools:ro' % tools, '-v', '%s:/out' % out,
+               image, 'bash', '-c', script]
+    began = time.time()
+    run = subprocess.run(command, capture_output=True, text=True, timeout=3300)
+    (out / 'container.log').write_text(run.stdout + run.stderr)
+    inner_results = out / 'inner-results.json'
+    if not inner_results.exists():
+        record('container.%s' % name, False, 'no results from %s (exit %d): %s' % (image, run.returncode, (run.stdout + run.stderr)[-1500:]))
+    else:
+        for result in json.loads(inner_results.read_text()):
+            record('%s.%s' % (name, result['case_id']), result['status'] == 'PASS', result['observed'], status=result['status'])
+        record('container.%s' % name, True, '%s, %.0f s (setup and suite inside the container)' % (image, time.time() - began))
+    shutil.rmtree(out / 'tools', ignore_errors=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--suite', action='append', choices=['foundation', 'core', 'probe'], required=True)
+    parser.add_argument('--suite', action='append', choices=['foundation', 'core', 'probe', 'netsim', 'dns', 'container'], required=True)
     parser.add_argument('--out', help='output directory for build products / probe reports')
-    parser.add_argument('--allow-network-changes', action='store_true', help='probe: allowed to build throw-away namespaces')
+    parser.add_argument('--allow-network-changes', action='store_true', help='probe/netsim/dns: allowed to build throw-away namespaces')
     parser.add_argument('--report', help='write the results as JSON here')
+    parser.add_argument('--tools', help='netsim/dns: prebuilt tools directory (inside containers)')
+    parser.add_argument('--firewall', choices=['none', 'ufw', 'firewalld', 'nftables', 'iptables-legacy'], default='none')
+    parser.add_argument('--profile', choices=['full', 'short'], default='full', help='netsim: full = all IPv6 variants, 10-minute hold, recovery, throughput')
+    parser.add_argument('--soak-seconds', type=int, default=600, help='netsim full: how long the SSH-like session is held connected (L2-05)')
+    parser.add_argument('--throughput-seconds', type=int, default=240, help='netsim full: throughput run inside the hold (L2-08)')
+    parser.add_argument('--dns', choices=['resolved', 'networkmanager', 'static'], help='dns: the mechanism this container was prepared for')
+    parser.add_argument('--container', choices=sorted(CONTAINERS), help='container: which matrix entry')
     args = parser.parse_args()
     for suite in args.suite:
-        {'foundation': run_foundation, 'core': lambda: run_core(args), 'probe': lambda: run_probe(args)}[suite]()
+        {'foundation': run_foundation, 'core': lambda: run_core(args), 'probe': lambda: run_probe(args),
+         'netsim': lambda: netsim_suite.run_netsim(args, record, linux_native, host_arch),
+         'dns': lambda: netsim_suite.run_dns(args, record, linux_native, host_arch),
+         'container': lambda: run_container(args)}[suite]()
+        if suite in ('netsim', 'dns', 'container') and args.out:
+            hand_back(Path(args.out).resolve())
     if args.report:
         report = Path(args.report)
         report.write_text(json.dumps(results, indent=2) + '\n')

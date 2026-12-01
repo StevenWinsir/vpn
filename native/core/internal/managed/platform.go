@@ -20,8 +20,13 @@ func clientPlatformFor(goos string) string {
 	case "ios":
 		// GOOS=ios also satisfies the "darwin" build tag; it must not fall through.
 		return "ios"
+	case "linux":
+		// The Linux client (handoff_linux.md): asterlinkd embeds this Core. The server's
+		// allow-list has accepted "linux" since before the client existed.
+		return "linux"
 	default:
-		// Linux builds exist only for CI; the server accepts "linux" for them.
+		// Other hosts have no TUN (engine/platform_other.go) and never connect; they only
+		// compile and run unit tests, and report the nearest platform the server knows.
 		return "linux"
 	}
 }

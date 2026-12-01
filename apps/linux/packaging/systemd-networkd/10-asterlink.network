@@ -1,0 +1,7 @@
+# Installed by the AsterLink package (handoff_linux.md 5.8): systemd-networkd must not configure the AsterLink
+# network device, even when another .network file matches every interface. Removed by the package on uninstall.
+[Match]
+Name=asterlink*
+
+[Link]
+Unmanaged=yes

@@ -92,7 +92,7 @@ results = []
 # iOS builds must pick these platform files and never the macOS ones (handoff_app_ios.md 2.3).
 IOS_FILES = {'internal/engine': {'platform_ios.go', 'sysdns_ios.go', 'ipv6_ios.go', 'ipv6filter.go', 'ipv6relay_unix.go'},
              'internal/network': {'network_ios.go'}}
-MACOS_FILES = {'internal/engine': {'platform_unix.go', 'sysdns.go', 'ipv6_route.go'}, 'internal/network': {'network_darwin.go'}}
+MACOS_FILES = {'internal/engine': {'platform_darwin.go', 'sysdns_darwin.go', 'ipv6_route_darwin.go'}, 'internal/network': {'network_darwin.go'}}
 
 
 def record(case_id, ok, observed, status=None):

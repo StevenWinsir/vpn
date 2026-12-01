@@ -31,7 +31,7 @@ const TunName = "AsterLink"
 // the node, so neither the ISP nor a public resolver sees them from the physical
 // address; only the node's own hostname is resolved directly (default/proxy-server
 // nameserver), the bootstrap exception of section 6.2. The system resolver itself is
-// pointed into the tunnel by sysdns.go. The administrator's YAML contributes
+// pointed into the tunnel by the platform sysdns file (sysdns_darwin.go, sysdns_linux.go). The administrator's YAML contributes
 // exactly one proxy definition and nothing else: no listeners, no controller, no
 // providers, no scripts, no rules.
 func BuildConfig(profile managed.Profile) ([]byte, error) {
@@ -94,6 +94,19 @@ func buildConfig(profile managed.Profile, goos string) ([]byte, error) {
 		tun := config["tun"].(map[string]any)
 		tun["strict-route"] = true
 		tun["device"] = TunName
+	}
+	if goos == "linux" {
+		// handoff_linux.md 5.2, 5.9 (docs/linux-tun-design.md). The device has a fixed name so the
+		// Core recognises its own TUN and refuses a second one; the policy table and rule range
+		// are the Core's own; the link-local range (169.254.169.254, the cloud metadata service)
+		// never enters the tunnel, or a cloud server's agents, credential renewal and monitoring
+		// would stop working while connected. strict-route and auto-redirect stay off
+		// (docs/linux-tun-probe.md 3.3, 3.4).
+		tun := config["tun"].(map[string]any)
+		tun["device"] = LinuxTunName
+		tun["iproute2-table-index"] = LinuxRouteTable
+		tun["iproute2-rule-index"] = LinuxRuleIndex
+		tun["route-exclude-address"] = []string{linuxMetadataNet4}
 	}
 	if goos == "android" {
 		// The VpnService owns the device and its routes (handoff_app_android.md 7.1): the

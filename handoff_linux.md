@@ -145,6 +145,7 @@
 
 - 沿用 Core 固定模板（`engine/config.go`：自动路由、自动检测出口、fake-ip DNS、拦截所有 53 端口、拒绝 QUIC 规则、末尾 REJECT），Linux 分支只加平台差异。
 - 设备名固定为 `asterlink0`（Linux 接口名不超过 15 个字符），`tunnelDevices` 据此识别自己的设备，同时识别其他 VPN（tun*、wg*、tailscale0 等）。识别到冲突时预检拒绝，并给出中文原因。
+  - （第 2 轮确定）隧道类链路（按链路类型判断：tun/tap、WireGuard、PPP、GRE 等）只有**占用默认路径**时才算冲突：任一路由表中有经它的默认或半默认路由（wg-quick、Tailscale 出口节点、OpenVPN def1），或内核对公网地址的实际选路落在它上面。只连内网的 Tailscale、站点间 WireGuard、ZeroTier 不算冲突（与 macOS、Windows 同口径）。策略路由表和规则段用 Core 自己的 2770 与 9070–9080，不用 sing-tun 默认的 2022 与 9000。
 - 以下各项**须实测**，结论写进第 2 轮记录和 `docs/linux-tun-design.md`：
   - Linux 上 sing-tun 自动路由的策略路由表和规则优先级，以及它们是否与已有策略路由（Docker、云厂商、其他 VPN）冲突。
   - `strict-route` 是否能阻断 IPv6 和局域网 DNS 泄漏，并且不误伤局域网访问。
@@ -155,12 +156,13 @@
   - root 或具备 CAP_NET_ADMIN 和 CAP_NET_RAW；`/dev/net/tun` 可用；内核版本符合要求；
   - nftables 或 iptables 可用（视第 2 轮最终方案而定）；
   - 没有冲突的 VPN 或残留的同名设备，且找得到物理默认出口。
+  - （第 2 轮确定）nf_tables 可用（守卫需要，不依赖 `nft` 命令）；上次会话的改动能完整还原；resolv.conf 指向的 DNS 管理器能被驱动。iptables 不是前提，只在存在时为它放行。
 
   每个失败原因都新增一个错误码，中文文案只写在 Core 的 messages.go 里。
 
 ### 5.3 出站绑定（防回环）
 
-- 账户 API 的独立传输层和节点拨号必须绕开隧道。Linux 实现 `bindToInterface`：用 SO_BINDTODEVICE 绑定物理默认出口；物理默认出口通过 netlink 读取主路由表的默认路由，排除自己和其他隧道设备。
+- 账户 API 的独立传输层和节点拨号必须绕开隧道。Linux 实现 `bindToInterface`：用 SO_BINDTODEVICE 绑定物理默认出口；物理默认出口通过 netlink 读取主路由表的默认路由，排除自己和其他隧道设备。（第 2 轮实现：SO_BINDTOIFINDEX，内核 5.0 之前退回 SO_BINDTODEVICE；纯 IPv6 主机用 IPv6 默认路由。）
 - `PhysicalDefault`、`ViaTunnel`、`otherTunnels`、`platformSignature`（网络签名，用于判定网络是否变化）、`platformResolvers` 全部实现，语义与 darwin、windows 版本一致。
 - 必须证明：隧道建立后，API 请求和节点连接的出口仍是物理网卡；断开后路由表、规则和 nftables 表都恢复到连接前的状态（逐项比对快照）。
 
@@ -174,6 +176,8 @@
 | resolv.conf 由 NetworkManager 管理（未使用 resolved） | 检查 resolv.conf 的属主和 NM 配置 | 优先通过 NM 的 D-Bus 接口设置临时的 DNS 优先级；做不到时改用下一行的方式 | 撤销 NM 设置 |
 | 静态 resolv.conf（多数服务器、RHEL 最小安装） | 普通文件，非符号链接 | 先在 `/var/lib/asterlink/` 中原子备份原文件（保留模式和属主），再原子替换为指向 198.18.0.2 的内容 | 原样恢复备份；备份损坏时阻断并提示修复，**不猜测内容** |
 
+（第 2 轮实现与更正：resolved 经 `resolvectl`（即 resolve1 的 D-Bus 客户端）设置，且只在 resolved 与 Core 处于同一网络命名空间时才驱动，否则拒绝；NetworkManager 用 `nmcli device modify` 只改**当前生效**的配置（不改连接配置文件、不落盘），恢复用 `nmcli device reapply`。机制由 resolv.conf 本身判定，不看哪个守护进程在运行。详见 `docs/linux-tun-design.md` 第 4 节。）
+
 - 恢复记录必须写在 `/var/lib`，不能写在 `/run`：被改写的 resolv.conf 在重启后仍然存在，所以“崩溃后又重启”的场景也要能恢复。
 - `asterlinkd --recover-network`（沿用 Core 的约定）在三个时机执行：systemd 停止后（ExecStopPost）、守护进程每次启动时、卸载脚本中。它是唯一的网络恢复入口。
 - 已知边界（与 macOS 相同）：浏览器自带的 DoH 不经过系统解析器，依靠 fake-ip 和全流量进隧道兜底。云主机的内网 DNS 名称（例如 `*.internal`）在连接期间会解析失败，写进指南。
@@ -182,10 +186,13 @@
 
 与其他平台的口径相同：节点带 IPv6 时，IPv6 进隧道；节点不带 IPv6 时，IPv6 被拒绝，不能从物理网卡漏出。须实测纯 IPv4、双栈和纯 IPv6 出口三种主机，并用现有 leakcheck 包的思路做自动检查。
 
+（第 2 轮实现：节点不带 IPv6 时，Core 自己的 nftables 表对从 `asterlink0` 出去的 IPv6 回复 TCP RST / ICMPv6 管理禁止，应用立即回落 IPv4；入站 IPv6 回包不受影响。不用 strict-route，也不用会在进程被杀后残留的 unreachable 路由。纯 IPv6 出口主机未在 CI 拓扑中覆盖，列入补测 R-03。）
+
 ### 5.6 入站连接保护（服务器的硬性要求）
 
 - 风险：全设备自动路由下，服务器上已接受的入站连接（SSH、对外的 Web 服务）的回包会按策略路由进入隧道，导致 SSH 立即断开、对外服务中断。
 - 要求：回包必须走原物理网卡离开，可选方案二选一，由第 2 轮实测决定：
+  - （第 2 轮确定）本机服务的回包由 sing-tun 自带的“源地址已绑定走主表”规则覆盖，不需另加规则；转发路径（Docker 发布端口）用方案二：入站新连接（目的是本机地址、入接口不是 lo 和 TUN）打连接标记，带标记的包经 9069 规则查主表。严格 rp_filter 下转发连接的首包会被反向路径校验丢弃，守卫为此对严格模式的接口临时打开 src_valid_mark（记入恢复记录、断开还原）。已知边界：绑定 0.0.0.0、用普通 sendto() 回复的 UDP 服务，回包源地址在路由时就被选成 TUN 地址，无法识别（详见设计文档第 5 节）。
   - 为物理网卡的本机地址加一条“源地址查主路由表”的策略规则，优先级高于隧道规则；未绑定源地址的出站连接不受影响。
   - 用连接标记（conntrack mark）记录入站连接，回包按标记查主路由表。
 - 这条规则由守护进程在连接时安装、断开和恢复时撤销，并记入恢复记录。
@@ -198,6 +205,7 @@
   - 改用 gvisor 协议栈，让隧道内 TCP 在用户态终止，绕开主机 INPUT 链（mixed 协议栈的 TCP 仍走内核栈，只有 UDP 用 gVisor，帮不上忙；第 1 轮实测更正）。代价：产品 Core 须加入 gVisor，每个架构约多 15 MB。
   - 连接期间做**运行时**放行：firewalld 通过 D-Bus 把隧道接口临时加入 trusted 区（不写永久配置）；ufw 和 iptables 在其链首插入一条只匹配隧道接口的放行规则，断开和恢复时删除。
 - 验收矩阵：ufw 开启、firewalld 开启、纯 nftables 默认拒绝、iptables-legacy、无防火墙，五种主机都能正常转发，断开后防火墙规则与连接前逐条相同。
+  - （第 2 轮确定）采用运行时放行，协议栈保持 system，产品不加 gVisor（实测 gVisor 每个架构约多 15 MB：amd64 45.4→61.3 MB，arm64 41.4→56.3 MB）。firewalld 放行后会保留它为 trusted 区创建的空链，直到它下次重载；它自己的配置（`--list-all-zones`）与连接前相同。
 
 ### 5.8 网络管理器
 
@@ -214,7 +222,7 @@
 
 ### 5.10 生命周期事件
 
-- **网络变化**：订阅 netlink 的路由和链路事件，签名变化时通知 Manager，与 macOS、Windows 的 `network_changed` 路径相同。
+- **网络变化**：订阅 netlink 的路由和链路事件，签名变化时通知 Manager，与 macOS、Windows 的 `network_changed` 路径相同。（第 2 轮确定：沿用 Manager 看门狗的签名比较，这正是 macOS、Windows 的同一条路径；出口变化后的重新绑定由 Mihomo 自己基于 netlink 的出口监视完成，不另写一套订阅。）
 - **休眠**（笔记本）：在 systemd-logind 上持有 delay 型的休眠抑制锁；收到“即将休眠”信号时，以 `lifecycle` 原因停止隧道并结清尾账，然后释放锁（在 logind 允许的延迟上限内完成）。唤醒后不自动重连，与桌面端的现有规则一致。
 - **关机和重启**：systemd 发送 SIGTERM，由 Core 现有的信号处理在 4 秒预算内结清、释放租约并恢复 DNS；systemd 单元的停止超时要留出余量。
 - **OOM**：守护进程设置负的 OOMScoreAdjust，降低服务器内存紧张时被优先杀死、导致尾账丢失的概率。硬杀仍然不能保证尾账，与其他平台口径一致。
@@ -403,7 +411,7 @@
   - **“局域网”段**：一个局域网 DNS 服务器，用于验证局域网 DNS 不泄漏。
 - **DNS 三种机制**：分别用带 systemd-resolved 的容器、NetworkManager 管理 resolv.conf 的容器、静态 resolv.conf 的容器覆盖。
 - **防火墙矩阵**：在特权容器或命名空间内分别启用 ufw、firewalld、纯 nftables 默认拒绝和 iptables-legacy，各跑一遍连接和断开。
-- **Docker**：runner 自带 Docker，验证容器流量进入隧道并被计费。
+- **Docker**：runner 自带 Docker，验证容器流量进入隧道并被计费。（第 2 轮更正：TUN 不能建在 runner 自己的命名空间里，否则 runner 与 GitHub 的连接会进隧道；改为在拓扑中用与 Docker 等价的网桥、伪装、DNAT 和 FORWARD 规则模拟一个容器。整个拓扑在特权的一次性容器中运行，见设计文档第 11 节。）
 - **长时间运行**：每个 PR 跑一次 30 分钟以内的短浸泡；完整浸泡（单个任务上限内取最长，约 5 小时）由手动触发的工作流运行，代替真机的 24 小时测试。
 - **休眠和注销**：用会话 D-Bus 模拟 logind 的“即将休眠”信号和 GUI 进程退出，验证结算顺序；真正的挂起和唤醒列入补测。
 - 边界（写进记录）：模拟拓扑证明的是路由、DNS、防火墙规则和计费逻辑正确，**不能证明**真实云厂商网络、真实桌面环境和真实硬件休眠下的表现。
@@ -566,8 +574,8 @@
   - `.github/workflows/linux.yml`：x64 构建与原生运行、arm64 原生运行、Ubuntu 24.04 和 22.04 上的探针。
   - `docs/linux-tun-probe.md`：探针方法、结果、未覆盖项和第 2 轮预判。
 - **验收**：
-  - L1-01 PASS。linux/amd64 和 linux/arm64 的 asterlink-core 都是静态 ELF（无解释器段、无动态段）、CGO 关闭、正式构建已去符号；amd64 25,006,242 字节，arm64 23,199,906 字节。版本输出在 x64 runner 和 arm64 runner 上原生运行，都只打印 `0.0.0-ci`，没有引擎信息。证据：运行 46431963419 的产物 linux-build-x64、linux-build-arm64。
-  - L1-02 待定（iOS 重跑中）。Mac 上 darwin 的 go vet、cmd 单测、env 契约、文案守卫和发布审计自检通过；PR 头 `5d43554` 的原有 CI 任务除 iOS 外全部通过。两个 macOS 任务因 GitHub macOS arm64 容量不足未分到机器、0 步取消：Pinned Core compatibility (macos-15) 重跑通过，iOS 正在重跑。本轮没有改动任何构建标签拆分，Core 产品代码未动。
+  - L1-01 PASS。linux/amd64 和 linux/arm64 的 asterlink-core 都是静态 ELF（无解释器段、无动态段）、CGO 关闭、正式构建已去符号；amd64 25,006,242 字节，arm64 23,199,906 字节。版本输出在 x64 runner 和 arm64 runner 上原生运行，都只打印 `0.0.0-ci`，没有引擎信息。证据：运行 46431963419 的产物 linux-build-x64、linux-build-arm64。（第 2 轮补注：这两个体积是**不含引擎**的 Core：当时 Linux 的 `platformSupported()` 是常量 false，编译器把整条 Mihomo 启动路径当死代码删掉了。第 2 轮接入引擎后为 amd64 45,437,090、arm64 41,418,914 字节，与 Windows 44.2 MB、macOS 40.2 MB 同量级。）
+  - L1-02 PASS（第 2 轮更正：原记录写于 iOS 重跑结束前；重跑在 `2cf7039` 上通过，该提交全部 23 项检查为绿）。Mac 上 darwin 的 go vet、cmd 单测、env 契约、文案守卫和发布审计自检通过；PR 头 `5d43554` 的原有 CI 任务除 iOS 外全部通过。两个 macOS 任务因 GitHub macOS arm64 容量不足未分到机器、0 步取消：Pinned Core compatibility (macos-15) 重跑通过，iOS 正在重跑。本轮没有改动任何构建标签拆分，Core 产品代码未动。
   - L1-03 PASS。探针报告存档于运行 46431963419 的产物 linux-probe-ubuntu-24.04、linux-probe-ubuntu-22.04；结论和第 2 轮预判见 `docs/linux-tun-probe.md` 第 3、5 节。
   - L1-04 PASS。foundation 套件的 lock.verified 检查每项都有核实方式；lock.go、lock.mihomo、lock.sing_tun、lock.dotnet、lock.runners、lock.nfpm 与仓库实际一致。
   - 真机：本轮无真机项。R-10（arm64 真机）的前提“CI 没有 arm64 runner”不成立：仓库公开，`ubuntu-24.04-arm` 可用并已原生运行，R-10 不再需要单独补测。
@@ -593,3 +601,38 @@
   - 探针拓扑和 netsim 角色可直接扩展为 11.1 的 CI 替代测试：加双栈、防火墙、Docker 转发、169.254 元数据。
   - 探针要以 root 运行：产物须交还给普通用户才能上传，测试节点的临时口令文件不能上传。
 
+
+### 第 2 轮记录（2026-11-30 至 2026-12-01）
+
+- **分支和 PR**：`worktree-linux-round2-platform`（worktree `.claude/worktrees/linux-round2`，基于 main `b891532`），PR #124。证据取自 PR 头 `da7c985` 的 Linux 运行 46570495168（全部 Linux 任务及其余 25 项原有检查均为绿）。
+- **做了什么**：
+  - 构建标签拆分（5.1）：`platform_unix.go`、`sysdns.go`、`ipv6_route.go` 及其测试改名为 darwin 专用；新增 Linux 的 `network_linux.go`、`linuxroutes.go`、`platform_linux.go`、`sysdns_linux.go`、`ipv6_linux.go`、`linuxcheck.go`；`network_other.go`、`engine/platform_other.go` 只服务其他系统；`hooks_other.go` 给其他平台提供空钩子和 `RecoverNetwork`。`mobile/platform_split_test.go`、`test-native-windows.py`、`test-native-ios.py` 和 core 套件的 `split.linux_*` 按新文件名逐架构断言。`ClientPlatform()` 的注释改为正式平台。
+  - `native/core/internal/linuxnet`：恢复记录、三种 DNS 机制、防火墙放行、守卫（自有 nftables 表 + 9069 fwmark 规则 + 严格 rp_filter 接口的 src_valid_mark）、恢复入口、只读快照。设计见 `docs/linux-tun-design.md`。
+  - 引擎：Linux 模板（`asterlink0`、表 2770、规则段 9070–9080、排除 169.254.0.0/16）；`beforeTun`/`afterTun` 钩子；预检七个新错误码（文案在 messages.go，复制守卫通过）；`asterlink-core --recover-network` 和启动恢复改用 `RecoverNetwork`。
+  - `apps/linux/packaging/` 的 NetworkManager 与 systemd-networkd 不受管理片段（5.8，第 5 轮打包；foundation 套件 `packaging.unmanaged` 检查）。
+  - 测试工具：`asterlink-tuntest` 的 Linux 平台（T03 系统解析器与 53 端口拦截、T05-egress 绑定出口、T-GUARD、快照逐项比对）、`asterlink-linuxnet`（dns-cycle、recover、snapshot）、`asterlink-throughput` 的 Linux 采样；`scripts/linux/netsim_suite.py` 与 `test-native-linux.py` 的 netsim、dns、container 套件；`linux.yml` 新增 netsim（24.04、22.04）、netsim-arm64、7 项容器矩阵，第 1 轮探针改为仅手动触发。
+- **验收**（CI 替代测试；真机项一律 BLOCKED（无实机））：
+  - L2-01 PASS（CI 替代）。三种变体（纯 IPv4、双栈且节点带 IPv6、双栈且节点不带 IPv6）× 两个 runner：产品引擎经受控节点转发，32 MiB 下载计数 33,554,598 / 33,554,432；绑定出口的控制面连接对端看到 10.200.0.2，同时普通请求看到节点地址；系统解析器指向 198.18.0.2，系统查询、直连 9.9.9.9 和直连路由器 DNS 的原始查询都得到 fake-ip，整个变体期间路由器 DNS 收到 0 次查询；IPv6：节点带 IPv6 时出口改变且 HTTP 应答，不带时 0 秒内被拒（connection refused），无 IPv6 主机记为 absent。arm64 runner 上纯 IPv4 短流程同样通过。
+  - L2-02 PASS（CI 替代）。规则、全部路由表、链路、地址、nftables（按表/链定位）、iptables、ip6tables、resolv.conf、每个接口的 rp_filter/src_valid_mark、状态目录在断开后与连接前逐项相同（T07、T-CYCLES 三次循环、每个保持会话结束后的 L2-02-restored）；循环中 TCPNat 计时协程 0→0，fd 7→7。firewalld 见 L2-06 的说明。
+  - L2-03 PASS（CI 替代）。连接中 `kill -9` 留下 22 行改动（记录、守卫、规则、resolv.conf），三种恢复方式之后都与连接前逐项相同：`asterlink-core --recover-network`、Core 启动时自动恢复、崩溃后直接重新连接（预检先恢复）。记录损坏、备份摘要不符时阻断而不猜测由单测覆盖（`TestStaticRestoreRefusesADamagedBackup`、`TestStoreLifecycle`）。
+  - L2-04 PASS（容器矩阵）。systemd-resolved（Ubuntu 24.04）、NetworkManager（Fedora，只改当前生效配置）、静态 resolv.conf（Debian 12）各自被识别、接管（经系统解析器查询得到隧道解析器的答案 10.9.9.9 而不是物理网络的 10.8.8.8）、恢复后配置与之前相同且记录已删除；控制面引导解析器都取到物理网络自己的 10.77.0.53。
+  - L2-05 PASS（CI 模拟拓扑）；真机 VPS 部分 BLOCKED（无实机），补测 R-01。连接前建立的 SSH 式会话经过 600 秒连接和断开全程未断（24.04：1210/1210 次往返，22.04：1209/1209），远程用户每 2 秒访问服务器 Web 服务 303/303 成功；新的入站连接（IPv4 与 IPv6）、绑定服务器地址的 UDP 服务都可达。替代方式：SSH 用行回显服务代替 sshd（路由语义相同）。
+  - L2-06 PASS（容器矩阵）；真机部分 BLOCKED（无实机），补测 R-02。ufw（Ubuntu 24.04，默认拒绝入站）、firewalld（Rocky 9，nftables 后端）、原生 nftables 默认拒绝（Debian 12）、iptables-legacy（Ubuntu 22.04，INPUT 策略 DROP）下转发、DNS、入站会话全部通过，断开后防火墙规则逐条还原。**偏离说明**：firewalld 的运行时配置（`--list-all-zones`）完全还原，但它为 trusted 区创建的空链（本次 67 行）留在它自己的 nftables 表里，直到它下次重载；这些链不挂任何接口、不被引用。快照比对只在 firewalld 配置无差异时把这些行单列为“firewalld 自身产物”，其余任何差异仍判失败。未做“无放行即失败”的反证运行。
+  - L2-07 PASS（CI 模拟）；真实云厂商网络 BLOCKED（无实机），补测 R-03。云元数据服务看到的来源是服务器自己的地址（直连）；rp_filter=1 下全部通过；Docker 式容器的出站流量经节点（网站看到节点地址，节点多承载 8,388,773 字节，即进入隧道并计入代理计数），发布端口可被远程访问。替代方式：Docker 用等价的网桥、伪装、DNAT 和 FORWARD 规则模拟（真实 dockerd 无法放进不改动 runner 网络的拓扑）。
+  - L2-08 PASS（CI 模拟）；真实路径 BLOCKED（无实机），补测 R-03。路径 MTU 1450 的拓扑里 240 秒、4 条流、限速 200 Mbit/s 的稳定性测试：21 个窗口最低 199.7 / 198.1 Mbit/s（24.04 / 22.04），没有塌陷。**协议栈：保持 system**，产品不加 gVisor。
+  - 真机：R-01、R-02、R-03 照旧列入补测；本轮没有新增补测项。
+- **第 2 轮实测推翻或补充的结论**（正文已改）：
+  - 转发入站在严格 rp_filter 下被丢：转发包的反向路径校验以转发路由的出接口为入接口，sing-tun 的“非 lo 查表 2770”让校验指向 TUN。守卫对严格模式的接口打开 src_valid_mark（记录、还原）。本机服务不受影响。
+  - 绑定 0.0.0.0、用普通 sendto() 回复的 UDP 服务，回包源地址在路由时已被选成 TUN 地址，实测回包经节点发出、客户端拒收。定为已知边界（设计文档第 5 节），第 8 轮写进指南。
+  - 在 runner 的命名空间里，`/etc/resolv.conf` 是指向 resolved 目录的链接，`ip netns exec` 把命名空间的文件挂到链接**目标**上，命名空间看起来仍属于 resolved。第一次 CI 运行中 Core 因此驱动了 runner 自己的 resolved。产品现在只驱动与自己同一网络命名空间的 resolved，否则 `dns_unsupported`；拓扑改为在一次性容器内运行。
+  - 第 1 轮记录的 Core 体积是不含引擎的数字（已在第 1 轮记录补注）；gVisor 的真实增量约 15 MB。
+- **偏离计划的地方**：
+  - DNS 的 D-Bus 操作经系统自带的 `resolvectl`、`nmcli`、`firewall-cmd`（它们就是对应 D-Bus 接口的客户端），不在 Core 里嵌 D-Bus 库；nftables 经 netlink 库直接操作，不依赖 `nft` 命令。
+  - 网络变化沿用 Manager 看门狗的签名比较（与 macOS、Windows 是同一条路径），没有另写 netlink 事件订阅。
+  - 冲突判定：只有占用默认路径的隧道才算冲突（正文 5.2 已补充）。
+  - 纯 IPv6 出口主机未在拓扑中覆盖（只覆盖纯 IPv4 和两种双栈），归入 R-03。
+- **CI 中与本轮代码无关的失败**：Android 的 Robolectric 截图单测在只改测试脚本的 `dba54d3` 上失败一次，同一 Core 的前后提交均通过。
+- **下一轮注意事项**：
+  - 第 3 轮的守护进程调用 `engine.RecoverNetwork`（启动、ExecStopPost、卸载），状态目录用默认的 `/var/lib/asterlink`；systemd 加固项不能挡住 `/proc/sys/net/ipv4/conf/*/src_valid_mark` 的写入、nf_tables netlink 和 `resolvectl`/`nmcli`/`firewall-cmd` 的 D-Bus 调用。
+  - 守卫和 DNS 接管都在 Core 内部，守护进程不必再装任何网络规则。
+  - 测试拓扑可直接复用：`scripts/test-native-linux.py --suite container --container netsim-...`；第 4 轮计费闭环可在同一拓扑里加私有后端。
