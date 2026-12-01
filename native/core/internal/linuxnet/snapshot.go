@@ -82,6 +82,19 @@ func Snapshot(stateDir string) map[string][]string {
 		}
 		out[key] = lines(text)
 	}
+	// The per-interface settings the guard may change (src_valid_mark) and the filter it depends on.
+	if entries, err := os.ReadDir(confDir); err == nil {
+		var conf []string
+		for _, e := range entries {
+			for _, key := range []string{"rp_filter", "src_valid_mark"} {
+				if value := strings.TrimSpace(readConf(e.Name(), key)); value != "" {
+					conf = append(conf, e.Name()+"."+key+"="+value)
+				}
+			}
+		}
+		sort.Strings(conf)
+		out["net.ipv4.conf"] = conf
+	}
 	if text, err := Run("firewall-cmd", "--list-all-zones"); err == nil {
 		out["firewall-cmd --list-all-zones"] = lines(text)
 	}

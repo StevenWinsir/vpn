@@ -116,14 +116,6 @@ func guardRules(family int, g GuardChange) *netlink.Rule {
 	return rule
 }
 
-// confDir is /proc/sys/net/ipv4/conf; a variable only for tests.
-var confDir = "/proc/sys/net/ipv4/conf"
-
-func readConf(iface, key string) string {
-	data, _ := os.ReadFile(filepath.Join(confDir, iface, key))
-	return string(data)
-}
-
 // strictInterfaces lists the interfaces (not loopback, not the TUN) whose effective reverse-path
 // filter is strict and whose src_valid_mark is off.
 func strictInterfaces(device string) []string {

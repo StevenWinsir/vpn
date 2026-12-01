@@ -40,6 +40,14 @@ var (
 	settle = 5 * time.Second
 )
 
+// confDir is /proc/sys/net/ipv4/conf; a variable only for tests.
+var confDir = "/proc/sys/net/ipv4/conf"
+
+func readConf(iface, key string) string {
+	data, _ := os.ReadFile(filepath.Join(confDir, iface, key))
+	return string(data)
+}
+
 // procRoot is /proc; a variable only for tests.
 var procRoot = "/proc"
 
