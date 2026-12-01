@@ -443,7 +443,8 @@ CONTAINERS = {
                      + '; mkdir -p /run/dbus && dbus-daemon --system --fork'
                      + ' && (umount /etc/resolv.conf || true) && rm -f /etc/resolv.conf'
                      + ' && ln -s ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf'
-                     + ' && (/usr/lib/systemd/systemd-resolved >/out/resolved.log 2>&1 &)'
+                     # the package's install script leaves a root-owned copy of the old resolv.conf there; resolved refuses it
+                     + ' && rm -rf /run/systemd/resolve && (/usr/lib/systemd/systemd-resolved >/out/resolved.log 2>&1 &)'
                      + ' && for i in $(seq 30); do resolvectl status >/dev/null 2>&1 && break; sleep 0.5; done && resolvectl status | head -5',
                      ['--suite', 'dns', '--dns', 'resolved']),
     'dns-networkmanager': ('fedora:latest', DNF % 'python3 iproute NetworkManager dbus-daemon kmod'

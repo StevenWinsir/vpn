@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -245,15 +246,43 @@ func (s *Store) captureNetworkManager(o DNSOptions) error {
 
 func restoreNetworkManager(devices []string) error {
 	var failed error
+	reapplied := false
 	for _, device := range devices {
 		if !linkExists(device) {
 			continue // the applied configuration went with the device
 		}
 		if out, err := Run("nmcli", "device", "reapply", device); err != nil {
 			failed = errors.Join(failed, fmt.Errorf("nmcli device reapply %s: %v %s", device, err, strings.TrimSpace(out)))
+			continue
+		}
+		reapplied = true
+	}
+	if failed != nil || !reapplied {
+		return failed
+	}
+	// NetworkManager rewrites resolv.conf asynchronously; the restore is done once no tunnel
+	// server is named any more (the record stays otherwise, for the next attempt).
+	deadline := time.Now().Add(settle)
+	for {
+		content, _ := os.ReadFile(ResolvPath)
+		if !namesTunnel(content) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("resolv.conf still names %v after nmcli device reapply", Nameservers(content))
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// namesTunnel reports whether a resolv.conf names a server inside the tunnel's range.
+func namesTunnel(content []byte) bool {
+	for _, server := range Nameservers(content) {
+		if ip, err := netip.ParseAddr(server); err == nil && tunnelRange.Contains(ip.Unmap()) {
+			return true
 		}
 	}
-	return failed
+	return false
 }
 
 // --- static resolv.conf ---------------------------------------------------------------------

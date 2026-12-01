@@ -159,10 +159,12 @@ func NftWithContext(ruleset string) string {
 		line := strings.TrimSpace(raw)
 		switch {
 		case strings.HasPrefix(line, "table "):
-			table, chain = strings.TrimSuffix(strings.TrimSpace(line), " {"), ""
-			b.WriteString(table + "\n")
-		case strings.HasPrefix(line, "chain ") && strings.HasSuffix(line, "{"):
-			chain = strings.TrimSuffix(line, " {")
+			// newer nft prints the owner after the brace: "table inet firewalld { # progname firewalld"
+			table, _, _ = strings.Cut(line, " {")
+			chain = ""
+			b.WriteString(line + "\n")
+		case strings.HasPrefix(line, "chain ") && strings.Contains(line, "{"):
+			chain, _, _ = strings.Cut(line, " {")
 			b.WriteString(table + "/" + chain + "\n")
 		case line == "}" || line == "":
 			if chain != "" && line == "}" {

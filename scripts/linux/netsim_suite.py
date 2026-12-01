@@ -315,6 +315,10 @@ def server_scenario(topo, record, label, soak_seconds, throughput_seconds):
     poller = spawn(NS_OUT, 'python3', NETSIM, 'http-poll', '--url', 'http://%s:%d/' % (HOST4, HOSTWEB_PORT), '--bind', REMOTE4,
                    '--interval', '2', '--stop-file', poll_stop, '--report', poll_report, '--max-seconds', str(soak_seconds + 600))
     time.sleep(2)  # the sessions exist before the tunnel does
+    if topo.docker:
+        baseline = actor(NS_OUT, 'http-once', '--url', 'http://%s:%d/' % (HOST4, PUBLISHED_PORT), '--bind', REMOTE4)
+        record('netsim.%s.docker-published-port-before' % label, baseline.get('ok', False),
+               'the published port answers a remote client before connecting (the topology itself): %s' % baseline)
     engine, line = topo.hold('%s-hold.log' % label)
     if line != 'READY':
         record('netsim.%s.connect' % label, False, 'engine did not connect: %r (see %s-hold.log)' % (line, label))
@@ -343,6 +347,17 @@ def server_scenario(topo, record, label, soak_seconds, throughput_seconds):
         published = actor(NS_OUT, 'http-once', '--url', 'http://%s:%d/' % (HOST4, PUBLISHED_PORT), '--bind', REMOTE4)
         record('netsim.%s.L2-07-docker-published-port' % label, published.get('ok', False),
                'a remote client reaches the container through the published port (forwarded replies keep the physical path): %s' % published)
+        if not published.get('ok'):
+            dump = []
+            for command in (('ip', 'rule'), ('ip', 'route', 'get', REMOTE4, 'from', CTR, 'iif', 'alp-b'),
+                            ('ip', 'route', 'get', REMOTE4, 'from', CTR, 'iif', 'alp-b', 'mark', '0x1000000'),
+                            ('ip', 'route', 'get', CTR, 'from', REMOTE4, 'iif', 'alp-h'),
+                            ('nft', '-a', 'list', 'table', 'inet', 'asterlink'), ('iptables-save', '-c'),
+                            ('sysctl', 'net.ipv4.ip_forward', 'net.ipv4.conf.all.rp_filter', 'net.ipv4.conf.alp-b.rp_filter',
+                             'net.ipv4.conf.all.src_valid_mark')):
+                result = sh(*command, ns=NS_HOST, check=False)
+                dump.append('$ %s\n%s%s' % (' '.join(command), result.stdout, result.stderr))
+            (out / ('%s-published-port-debug.txt' % label)).write_text('\n'.join(dump))
         seen = sh('python3', NETSIM, 'get', 'http://%s/whoami' % WEB4, ns=NS_CTR, check=False).stdout.strip()
         before_bytes = topo.node_bytes()
         size = 8 << 20
@@ -453,7 +468,7 @@ def firewall_setup(kind):
         return 'firewalld pid %d; ' % daemon.pid + sh('firewall-cmd', '--list-all', ns=NS_HOST, check=False).stdout
     if kind == 'nftables':
         rules = ('table inet filter {\n chain input {\n  type filter hook input priority 0; policy drop;\n'
-                 '  ct state established,related accept\n  iif "lo" accept\n  meta l4proto { icmp, ipv6-icmp } accept\n'
+                 '  ct state established,related accept\n  iif "lo" accept\n  meta l4proto { 1, 58 } accept\n'
                  '  tcp dport { %d, %d } accept\n  udp dport %d accept\n }\n}\n' % (ECHO_PORT, HOSTWEB_PORT, HOST_UDP_PORT))
         path = Path('/tmp/asterlink-netsim-firewall.nft')
         path.write_text(rules)
@@ -535,6 +550,10 @@ def run_dns(args, record, linux_native, host_arch):
                   ('link', 'add', 'asterlink0', 'type', 'dummy'), ('addr', 'add', '198.18.0.1/30', 'dev', 'asterlink0'),
                   ('addr', 'add', '198.18.0.2/32', 'dev', 'dnshost'), ('link', 'set', 'asterlink0', 'up')):
         subprocess.run(['ip', *args_], capture_output=True)
+    if mechanism == 'resolved':
+        # the 'physical' link's own server, as networkd or DHCP would give it to resolved
+        for args_ in (('dns', 'dnshost', '10.77.0.53'), ('default-route', 'dnshost', 'true')):
+            subprocess.run(['resolvectl', *args_], capture_output=True)
     physical_log, tunnel_log = out / 'physical-dns.log', out / 'tunnel-dns.log'
     physical_log.touch()
     tunnel_log.touch()

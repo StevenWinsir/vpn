@@ -210,9 +210,13 @@ def udp_once(args):
             for _ in range(3):
                 conn.sendto(payload, (host, port))
                 try:
-                    data, _ = conn.recvfrom(65535)
+                    data, peer = conn.recvfrom(65535)
                 except socket.timeout:
                     continue
+                if peer[0] != host:
+                    print(json.dumps({'ok': False, 'seconds': round(time.time() - began, 3),
+                                      'error': 'answer came from %s, not %s' % (peer[0], host)}))
+                    return
                 if data == payload:
                     print(json.dumps({'ok': True, 'seconds': round(time.time() - began, 3)}))
                     return
