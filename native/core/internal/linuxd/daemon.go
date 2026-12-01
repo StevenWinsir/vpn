@@ -28,6 +28,8 @@ type Core interface {
 	Suspend(ctx context.Context)
 	// Shutdown is the process-exit path (managed.Manager.Shutdown).
 	Shutdown(ctx context.Context)
+	// Snapshot is the redacted state (managed.Manager.Snapshot); the unattended worker watches it.
+	Snapshot() managed.Snapshot
 }
 
 // ManagedCore adapts the Manager and its command service.
@@ -51,6 +53,7 @@ func (c *ManagedCore) SignedIn() bool {
 func (c *ManagedCore) Logout(ctx context.Context)   { c.Manager.Logout(ctx) }
 func (c *ManagedCore) Suspend(ctx context.Context)  { c.Manager.Suspend(ctx) }
 func (c *ManagedCore) Shutdown(ctx context.Context) { c.Manager.Shutdown(ctx) }
+func (c *ManagedCore) Snapshot() managed.Snapshot   { return c.Manager.Snapshot() }
 
 // Config wires a Daemon. PeerOf and Authorize are the kernel and polkit facts (peer_linux.go);
 // tests substitute their own.
@@ -64,6 +67,13 @@ type Config struct {
 	// Authorize applies D4 (AuthorizePeer with the group and polkit of this machine).
 	Authorize func(context.Context, Peer) PeerVerdict
 	Log       *Logger
+	// Unattended is the D3 store; nil disables remembering (the commands answer remember_required).
+	Unattended *Unattended
+	// Diagnose answers daemon_diagnose (diagnose_linux.go); nil answers an empty list.
+	Diagnose func(context.Context) any
+	// MinAutoLife, Retry and Watch tune the unattended worker; zero means the packaged values
+	// (MinAutoSessionLife, 15 s doubling to 5 min, 1 s). Tests shrink them.
+	MinAutoLife, Retry, RetryMax, Watch time.Duration
 }
 
 // Daemon serves the control socket.
@@ -78,13 +88,31 @@ type Daemon struct {
 	conns    map[uint64]*conn
 	perUID   map[uint32]int
 	wg       sync.WaitGroup
+
+	// The unattended worker (unattended_daemon.go): its context ends at Shutdown.
+	auto       autoState
+	baseCtx    context.Context
+	baseCancel context.CancelFunc
 }
 
 func New(cfg Config) *Daemon {
 	if cfg.Log == nil {
 		cfg.Log = NewLogger(io.Discard)
 	}
-	return &Daemon{cfg: cfg, sessions: NewSessions(), conns: map[uint64]*conn{}, perUID: map[uint32]int{}}
+	if cfg.MinAutoLife <= 0 {
+		cfg.MinAutoLife = MinAutoSessionLife
+	}
+	if cfg.Retry <= 0 {
+		cfg.Retry = 15 * time.Second
+	}
+	if cfg.RetryMax <= 0 {
+		cfg.RetryMax = 5 * time.Minute
+	}
+	if cfg.Watch <= 0 {
+		cfg.Watch = time.Second
+	}
+	base, cancel := context.WithCancel(context.Background())
+	return &Daemon{cfg: cfg, sessions: NewSessions(), conns: map[uint64]*conn{}, perUID: map[uint32]int{}, baseCtx: base, baseCancel: cancel}
 }
 
 // Sessions exposes the ownership state (status and tests).
@@ -100,6 +128,8 @@ type conn struct {
 	wmu    sync.Mutex
 	slots  chan struct{}
 	work   sync.WaitGroup
+	// remember: the next successful login of this connection is remembered (daemon_remember on).
+	remember atomic.Bool
 }
 
 // Serve accepts connections until the listener is closed (Shutdown), then returns nil.
@@ -231,6 +261,10 @@ type HelloResult struct {
 	OwnerUID        *uint32     `json:"owner_uid"`
 	CallerUID       uint32      `json:"caller_uid"`
 	CallerClient    ClientKind  `json:"caller_client"`
+	// Unattended is D3 (nil when the daemon has no store).
+	Unattended *UnattendedView `json:"unattended"`
+	// RememberArmed: this connection's next successful login will be remembered.
+	RememberArmed bool `json:"remember_armed"`
 }
 
 func (d *Daemon) status(c *conn) HelloResult {
@@ -243,6 +277,12 @@ func (d *Daemon) status(c *conn) HelloResult {
 		uid := o.UID
 		out.SessionMode, out.OwnerUID = o.Mode, &uid
 	}
+	if d.cfg.Unattended != nil {
+		view := d.cfg.Unattended.view()
+		view.LastError, view.AutoLogins = d.auto.snapshot()
+		out.Unattended = &view
+	}
+	out.RememberArmed = c.remember.Load()
 	return out
 }
 
@@ -285,6 +325,21 @@ func (d *Daemon) dispatch(c *conn, frame []byte) {
 		return
 	}
 	if decision.Daemon {
+		switch request.Command {
+		case CmdDaemonRemember:
+			_ = d.reply(c, d.rememberCommand(c, request, *decision.Toggle))
+			return
+		case CmdDaemonAutoconnect:
+			_ = d.reply(c, d.autoconnectCommand(c, request, *decision.Toggle))
+			return
+		case CmdDaemonDiagnose:
+			var facts any = struct{}{}
+			if d.cfg.Diagnose != nil {
+				facts = d.cfg.Diagnose(c.ctx)
+			}
+			_ = d.reply(c, response(request, facts, nil))
+			return
+		}
 		if decision.Hello != nil && (decision.Hello.AppVersion != d.cfg.Build.Version || decision.Hello.Client != c.kind) {
 			_ = d.reply(c, response(request, nil, failure(CodeVersionMismatch)))
 			return
@@ -307,7 +362,7 @@ func (d *Daemon) dispatch(c *conn, frame []byte) {
 		}
 	}
 	if decision.Mutating {
-		_ = d.reply(c, d.mutate(c, request, frame))
+		_ = d.reply(c, d.mutate(c, request, frame, decision.Login))
 		return
 	}
 	answer, _ := ipc.HandleOne(c.ctx, frame, d.cfg.Info, d.cfg.Core)
@@ -317,7 +372,7 @@ func (d *Daemon) dispatch(c *conn, frame []byte) {
 // mutate runs one mutating command inside the slot and returns its answer. The slot (and the owner
 // record) is settled before the caller replies: a front end that sends its next command the moment
 // it reads this answer (select_node right after login) must find the slot free.
-func (d *Daemon) mutate(c *conn, request ipc.Request, frame []byte) ipc.Response {
+func (d *Daemon) mutate(c *conn, request ipc.Request, frame []byte, login *loginPayload) ipc.Response {
 	ctx, cancel := context.WithCancel(c.ctx)
 	defer cancel()
 	if !d.sessions.TryBegin(c.id, cancel) {
@@ -332,15 +387,20 @@ func (d *Daemon) mutate(c *conn, request ipc.Request, frame []byte) ipc.Response
 	d.cfg.Log.Info("connection %d: %s by uid %d: %s", c.id, request.Command, c.peer.UID, outcome(answer))
 	switch request.Command {
 	case ipc.CmdLogin:
+		remember := c.remember.Swap(false)
 		if d.cfg.Core.SignedIn() {
 			d.sessions.SignedIn(c.peer.UID, c.kind, c.id)
 			d.cfg.Log.Info("connection %d: uid %d signed in (%s session)", c.id, c.peer.UID, map[bool]string{true: "held", false: "resident"}[c.kind == ClientGUI])
+			d.afterDeliberateLogin(c, login, remember)
 		} else {
 			d.sessions.SignedOut()
 		}
+	case ipc.CmdConnect:
+		d.rememberLine()
 	case ipc.CmdLogout:
 		d.sessions.SignedOut()
 		d.cfg.Log.Info("connection %d: uid %d signed out", c.id, c.peer.UID)
+		d.forgetAccount("signed out")
 	}
 	return answer
 }
@@ -377,6 +437,7 @@ func (d *Daemon) Sleep(ctx context.Context) {
 // Core.Shutdown within ctx.
 func (d *Daemon) Shutdown(ctx context.Context) {
 	d.stopping.Store(true)
+	d.baseCancel()
 	d.mu.Lock()
 	if d.listener != nil {
 		_ = d.listener.Close()

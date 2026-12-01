@@ -85,10 +85,21 @@ func (l Layout) DeviceIDPath() string { return filepath.Join(l.StateDir, "device
 // CoreDir is the Core's private working directory (the engine's per-run home), emptied at start.
 func (l Layout) CoreDir() string { return filepath.Join(l.StateDir, "core") }
 
+// UnattendedDir holds the remembered account of D3 (root 0700, its file 0600).
+func (l Layout) UnattendedDir() string { return filepath.Join(l.StateDir, "unattended") }
+
 // Daemon command names. They never reach the Core's decoder.
 const (
 	CmdDaemonHello  = "daemon_hello"
 	CmdDaemonStatus = "daemon_status"
+	// CmdDaemonRemember {"on": true} arms remembering the credentials of this connection's next
+	// successful login (D3); {"on": false} forgets the remembered account. Command line only.
+	CmdDaemonRemember = "daemon_remember"
+	// CmdDaemonAutoconnect {"on": bool}: connect the last line when the daemon starts (needs a
+	// remembered account).
+	CmdDaemonAutoconnect = "daemon_autoconnect"
+	// CmdDaemonDiagnose answers the preflight facts the daemon (root) can read (asterlink diagnose).
+	CmdDaemonDiagnose = "daemon_diagnose"
 )
 
 // Error codes the daemon adds to the Core's. Clients branch on the code; the message is the
@@ -103,6 +114,9 @@ const (
 	CodeDeviceMismatch      = "device_mismatch"
 	CodeConnectionLimit     = "connection_limit"
 	CodeHelloRequired       = "hello_required"
+	CodeRememberRequired    = "remember_required"
+	CodeUnattendedDamaged   = "unattended_damaged"
+	CodeCredentialsRefused  = "credentials_refused"
 )
 
 // Limits (handoff_linux.md 6.2).
@@ -121,10 +135,15 @@ const (
 	HeldEndBudget = 15 * time.Second
 	// SleepBudget bounds the work done inside logind's delay inhibitor (its default limit is 5 s).
 	SleepBudget = 4500 * time.Millisecond
+	// MinAutoSessionLife: an automatic sign-in that is followed by another expiry sooner than this
+	// is not repeated (one silent re-login, as on Windows): a server that keeps ending sessions at
+	// once cannot make the daemon hammer its login endpoint. A deliberate login re-arms it.
+	MinAutoSessionLife = 10 * time.Minute
 )
 
 // daemonLimits are the frame limits of the daemon's own commands.
-var daemonLimits = map[string]int{CmdDaemonHello: 4 << 10, CmdDaemonStatus: 1 << 10}
+var daemonLimits = map[string]int{CmdDaemonHello: 4 << 10, CmdDaemonStatus: 1 << 10, CmdDaemonRemember: 1 << 10,
+	CmdDaemonAutoconnect: 1 << 10, CmdDaemonDiagnose: 1 << 10}
 
 // mutating are the Core commands that change the session; one runs at a time (6.4).
 var mutating = map[string]bool{

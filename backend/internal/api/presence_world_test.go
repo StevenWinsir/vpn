@@ -32,7 +32,9 @@ import (
 //   - withdraw {user}: the administrator disables the pair server the app's device is on, through
 //     the admin API (the live lease ends node_unavailable and the device is told
 //     connection_reassigned);
-//   - restore: every withdrawn server is enabled again.
+//   - restore: every withdrawn server is enabled again;
+//   - fill: the pair line becomes exactly full (Linux round 4, P02): a server carrying live leases
+//     takes no more than it carries, the others are switched off; unfill puts both back.
 //
 // Everything goes through the production router; nothing here exists in a shipped build.
 type presenceWorld struct {
@@ -263,8 +265,12 @@ func (p *presenceWorld) withdraw(user string) (map[string]any, error) {
 }
 
 func (p *presenceWorld) setEnabled(id string, enabled bool) (map[string]any, error) {
+	return p.setServer(id, enabled, p.servers[id].MaxConnections)
+}
+
+func (p *presenceWorld) setServer(id string, enabled bool, maxConnections int) (map[string]any, error) {
 	server := p.servers[id]
-	w := p.admin("POST", "/admin/nodes/"+id, map[string]any{"yaml": p.yaml(pairLine), "group_id": p.groupID, "max_connections": server.MaxConnections,
+	w := p.admin("POST", "/admin/nodes/"+id, map[string]any{"yaml": p.yaml(pairLine), "group_id": p.groupID, "max_connections": maxConnections,
 		"label": server.Label, "enabled": enabled, "version": server.Version})
 	if w.Code != http.StatusOK {
 		return nil, fmt.Errorf("save server %d %s", w.Code, w.Body.String())
@@ -275,6 +281,43 @@ func (p *presenceWorld) setEnabled(id string, enabled bool) (map[string]any, err
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
 	p.servers[id] = out.Nodes[0]
 	return map[string]any{"server": id, "label": server.Label, "enabled": enabled}, nil
+}
+
+// fill makes the pair line exactly full through the admin API (P02): what a crowded line looks like.
+func (p *presenceWorld) fill() (map[string]any, error) {
+	var live []model.ConnectionLease
+	if err := p.db.Where("group_id = ? AND state = ? AND expires_at > ?", p.groupID, model.LeaseActive, time.Now().UTC()).Find(&live).Error; err != nil {
+		return nil, err
+	}
+	counts := map[string]int{}
+	for _, l := range live {
+		counts[l.NodeID]++
+	}
+	if len(counts) == 0 {
+		return nil, fmt.Errorf("nothing holds the pair line: occupy it first")
+	}
+	for id := range p.servers {
+		var err error
+		if counts[id] > 0 {
+			_, err = p.setServer(id, true, counts[id])
+		} else {
+			_, err = p.setServer(id, false, p.servers[id].MaxConnections)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"live": len(live)}, nil
+}
+
+// unfill gives the pair line its room back (both servers on, 10 connections each).
+func (p *presenceWorld) unfill() (map[string]any, error) {
+	for id := range p.servers {
+		if _, err := p.setServer(id, true, 10); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"restored": true}, nil
 }
 
 func (p *presenceWorld) restore() error {
@@ -311,6 +354,10 @@ func (p *presenceWorld) handle(action string, user string, count int, answer fun
 	case "restore":
 		err = p.restore()
 		out = map[string]any{"restored": true}
+	case "fill":
+		out, err = p.fill()
+	case "unfill":
+		out, err = p.unfill()
 	default:
 		return false
 	}

@@ -84,6 +84,15 @@ var messages = map[string]string{
 	"login_target_mismatch": "应用安装不完整，请从官网重新下载安装",
 	"device_mismatch":       "设备信息与本机不一致，请重新打开 AsterLink 后再试",
 	"connection_limit":      "已打开的 AsterLink 窗口过多，请关闭一些后再试",
+	// Linux command line and unattended use (handoff_linux.md section 7, D3).
+	"daemon_unreachable":  "AsterLink 后台服务未运行，请执行 sudo systemctl start asterlinkd 后重试",
+	"usage":               "命令或参数不正确，请执行 asterlink help 查看用法",
+	"password_required":   "请输入密码",
+	"no_terminal":         "无法在当前终端输入密码，请改用 --password-stdin 从标准输入提供密码",
+	"node_not_found":      "未找到该线路，请执行 asterlink nodes 查看可用线路",
+	"remember_required":   "请先执行 asterlink login --remember 登录并记住账号",
+	"credentials_refused": "记住的密码已失效，已停止自动登录，请重新登录",
+	"unattended_damaged":  "记住的账号信息已损坏，请重新执行 asterlink login --remember",
 }
 
 // Message returns the Chinese text for code, or a generic line for unknown codes.

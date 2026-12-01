@@ -10,6 +10,8 @@ scripts/test-native-linux.py starts each of them inside a namespace with `ip net
                each must come back within --timeout; runs until --stop-file exists, then writes --report
   echo-once    one fresh inbound connection (connect, one line, echo) - prints a JSON verdict
   get          one HTTP GET, printing the body (the driver reads token-gated counters with it)
+  post         one HTTP POST of a JSON body, printing the answer (the backend world's control calls, round 4)
+  upload       POSTs --bytes bytes to a URL (the traffic sink's /up) and prints a JSON verdict (round 4)
   http         a tiny web server: /whoami answers the caller's address, /generate_204 answers 204, anything
                else 200 "ok"; every request's peer is appended to --log (the cloud metadata service, the
                "public" web site, a server's own web service, a container's published service)
@@ -33,6 +35,7 @@ import struct
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -156,6 +159,37 @@ def echo_once(args):
 def get(args):
     with urllib.request.urlopen(args.url, timeout=args.timeout) as response:  # noqa: S310 - a loopback test counter
         sys.stdout.write(response.read().decode())
+
+
+def post(args):
+    request = urllib.request.Request(args.url, data=args.data.encode(), method='POST', headers={'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(request, timeout=args.timeout) as response:  # noqa: S310 - a loopback test world
+            body = response.read().decode()
+            sys.stdout.write(body if body.strip() else '{}')
+    except urllib.error.HTTPError as error:
+        sys.stdout.write(json.dumps({'http_error': error.code, 'body': error.read().decode(errors='replace')[:300]}))
+
+
+def upload(args):
+    """POST exactly --bytes bytes (streamed in 64 KiB blocks) and report what was sent."""
+    began = time.time()
+    block = bytes(range(256)) * 256
+
+    def body():
+        left = args.bytes
+        while left > 0:
+            part = block[:min(len(block), left)]
+            left -= len(part)
+            yield part
+    request = urllib.request.Request(args.url, data=body(), method='POST', headers={'Content-Length': str(args.bytes), 'Content-Type': 'application/octet-stream'})
+    try:
+        with urllib.request.urlopen(request, timeout=args.timeout) as response:  # noqa: S310 - a controlled test target
+            answer = json.loads(response.read().decode() or '{}')
+        print(json.dumps({'ok': answer.get('received') == args.bytes, 'bytes': args.bytes, 'received': answer.get('received'),
+                          'seconds': round(time.time() - began, 3)}))
+    except Exception as error:  # noqa: BLE001 - the verdict is the output
+        print(json.dumps({'ok': False, 'error': str(error)[:300], 'seconds': round(time.time() - began, 3)}))
 
 
 def download(args):
@@ -315,6 +349,14 @@ def main():
     p = sub.add_parser('get')
     p.add_argument('url')
     p.add_argument('--timeout', type=float, default=10)
+    p = sub.add_parser('post')
+    p.add_argument('url')
+    p.add_argument('--data', default='{}')
+    p.add_argument('--timeout', type=float, default=60)
+    p = sub.add_parser('upload')
+    p.add_argument('url')
+    p.add_argument('--bytes', type=int, required=True)
+    p.add_argument('--timeout', type=float, default=120)
     p = sub.add_parser('download')
     p.add_argument('url')
     p.add_argument('--timeout', type=float, default=60)
@@ -340,7 +382,8 @@ def main():
     p.add_argument('--stop-file', required=True)
     p.add_argument('--report', required=True)
     args = parser.parse_args()
-    {'dns': dns, 'echo-server': echo_server, 'echo-client': echo_client, 'echo-once': echo_once, 'get': get, 'download': download, 'http': http_serve,
+    {'dns': dns, 'echo-server': echo_server, 'echo-client': echo_client, 'echo-once': echo_once, 'get': get, 'post': post, 'upload': upload,
+     'download': download, 'http': http_serve,
      'udp-echo': udp_echo, 'udp-once': udp_once, 'http-once': http_once, 'http-poll': http_poll}[args.command](args)
 
 

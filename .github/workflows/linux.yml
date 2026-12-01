@@ -10,6 +10,9 @@ name: Linux client CI
 # Round 3 adds the daemon asterlinkd under REAL systemd: its packaged unit runs inside a privileged throw-away container
 # booted with systemd as PID 1 (start, hardening, SIGTERM, crash restart, ownership, a logind stand-in for sleep), and inside
 # a Rocky Linux 9 virtual machine with SELinux enforcing (docs/linux-daemon.md).
+# Round 4 adds the command line asterlink and the complete server loop with billing: in the same kind of systemd container,
+# against the REAL backend (the billing world of backend/internal/api on a private PostgreSQL) and the controlled node of the
+# topology, plus asterlink-billtest on Linux (docs/linux-cli.md).
 
 on:
   pull_request:
@@ -27,6 +30,9 @@ on:
       - 'scripts/release-scrub-baseline.json'
       - 'apps/macos/.env.example'
       - 'apps/windows/global.json'
+      - 'backend/internal/api/android_billing_world_test.go'
+      - 'backend/internal/api/presence_world_test.go'
+      - 'scripts/test-app-copy.py'
       - '.github/workflows/linux.yml'
   push:
     branches: [main]
@@ -44,6 +50,9 @@ on:
       - 'scripts/release-scrub-baseline.json'
       - 'apps/macos/.env.example'
       - 'apps/windows/global.json'
+      - 'backend/internal/api/android_billing_world_test.go'
+      - 'backend/internal/api/presence_world_test.go'
+      - 'scripts/test-app-copy.py'
       - '.github/workflows/linux.yml'
   workflow_dispatch:
 
@@ -238,6 +247,39 @@ jobs:
             artifacts/native-linux/systemd/**/*.json
             artifacts/native-linux/systemd/**/*.log
             artifacts/native-linux/systemd/**/*.txt
+          if-no-files-found: warn
+
+  cli:
+    name: Linux command line and server loop with billing against the real backend (systemd container)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Prepare the hash-locked Mihomo lifecycle patch
+        run: python3 scripts/prepare_mihomo.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: |
+            native/core/go.sum
+            backend/go.sum
+      - name: Download modules as the runner user
+        run: |
+          (cd native/core && go mod download)
+          (cd backend && go mod download)
+      - name: Login to disconnect, ledger, quota, plan end, device limit, full line, reassignment, unattended sign-in, connect at start, secrets, exit codes (L4-01 to L4-06)
+        run: sudo -E env "PATH=$PATH" python3 scripts/test-native-linux.py --suite cli-container --out artifacts/native-linux/cli --report artifacts/native-linux/cli-results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-cli
+          path: |
+            artifacts/native-linux/cli-results.json
+            artifacts/native-linux/cli/**/*.json
+            artifacts/native-linux/cli/**/*.log
+            artifacts/native-linux/cli/**/*.txt
           if-no-files-found: warn
 
   selinux:

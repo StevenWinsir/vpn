@@ -88,6 +88,21 @@ func (s *Sessions) Begin(ctx context.Context, preempt bool) bool {
 	}
 }
 
+// Acquire waits for the slot like Begin without preempting, and records cancel as the holder, so
+// that the daemon's own preempting Begin (a held session's end, sleep, shutdown) can interrupt the
+// unattended worker. It gives up when ctx ends.
+func (s *Sessions) Acquire(ctx context.Context, cancel context.CancelFunc) bool {
+	select {
+	case s.slot <- struct{}{}:
+		s.mu.Lock()
+		s.holder, s.conn = cancel, 0
+		s.mu.Unlock()
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 // End releases the slot.
 func (s *Sessions) End() {
 	s.mu.Lock()

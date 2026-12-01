@@ -384,6 +384,31 @@ def scan_public(directory):
             failures.append('%s: file name contains "%s"' % (item, word))
 
 
+def scan_linux():
+    """Linux (handoff_linux.md 7, 9.3; round 4): every Chinese literal of the command line (its help text included), the
+    systemd unit's Description and the polkit action's description and message. Error sentences come from messages.go,
+    scanned above. Like the other desktop clients, the command line never says VPN."""
+    for path in sorted((ROOT / 'native/core/internal/linuxcli').glob('*.go')):
+        if path.name.endswith('_test.go'):
+            continue
+        relative = str(path.relative_to(ROOT))
+        source = text(relative)
+        lines = source.splitlines()
+        for number, literal in literals(source):
+            if CJK.search(literal):
+                scan_literal(relative, number, literal.strip(), lines, FORBIDDEN_DESKTOP_EN)
+    unit = 'apps/linux/packaging/systemd/asterlinkd.service'
+    lines = text(unit).splitlines()
+    for number, line in enumerate(lines, 1):
+        if line.startswith('Description='):
+            scan_literal(unit, number, line.split('=', 1)[1], lines, FORBIDDEN_DESKTOP_EN)
+    policy = 'apps/linux/packaging/polkit/vip.asterlink.daemon.policy'
+    lines = text(policy).splitlines()
+    for number, line in enumerate(lines, 1):
+        for value in re.findall(r'<(?:description|message)>([^<]*)<', line):
+            scan_literal(policy, number, value, lines, FORBIDDEN_DESKTOP_EN)
+
+
 WINDOWS_CODE = ['apps/windows/AsterLink.App', 'apps/windows/AsterLink.Shared/Client', 'apps/windows/AsterLink.Shared/Service/ServiceHealth.cs']
 
 
@@ -432,6 +457,7 @@ def main():
             elif path.suffix == '.cs':
                 scan_csharp(relative)
     scan_installer()
+    scan_linux()
     scan_dmg_text()
     scan_metadata()
     for directory in sys.argv[1:]:

@@ -55,7 +55,7 @@ def build(out: Path, arches, app_version, optimized, tools=True, env_values=None
         for kind, names in (('public', linux_native.PRODUCT), ('tools', linux_native.TOOLS if tools else ())):
             for name in names:
                 target = out / arch / kind / name
-                flags = {'asterlink-core': ldflags, 'asterlinkd': daemon_flags}.get(name, '')
+                flags = {'asterlink-core': ldflags, 'asterlinkd': daemon_flags, 'asterlink': '-X main.version=%s' % app_version}.get(name, '')
                 process = linux_native.go_build(name, arch, target, flags, optimized=optimized)
                 if process.returncode != 0:
                     problems.append('%s/%s: build failed: %s' % (arch, name, process.stderr[-800:]))

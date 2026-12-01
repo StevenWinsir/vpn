@@ -5,7 +5,8 @@
 // serves /run/asterlink/control.sock to the asterlink command line and the desktop app.
 //
 // It is started by asterlinkd.service (apps/linux/packaging/systemd). At boot it only starts: it
-// neither signs in nor connects. Its journal lines carry uids, pids and codes, never an e-mail
+// neither signs in nor connects, unless the user remembered an account and switched "connect at
+// start" on (D3, `asterlink autoconnect on`). Its journal lines carry uids, pids and codes, never an e-mail
 // address, a password, a token or node material; the engine's own output is discarded.
 package main
 
@@ -103,11 +104,15 @@ func run(log *linuxd.Logger) error {
 	if err != nil {
 		return fmt.Errorf("control socket: %w", err)
 	}
+	// D3: the remembered account (sealed with systemd-creds where available, handoff_linux.md 6.6).
+	sealer, sealers := linuxd.SystemSealer(log)
+	unattended := &linuxd.Unattended{Dir: layout.UnattendedDir(), Sealer: sealer, Sealers: sealers}
 	daemon := linuxd.New(linuxd.Config{
 		Build:  linuxd.Build{Version: version, APIBase: apiBase, Channel: channel},
 		Layout: layout, DeviceID: deviceID,
 		Info: ipc.BuildInfo{CoreVersion: version, MihomoRevision: mihomoRevision},
 		Core: core, PeerOf: linuxd.PeerOf, Authorize: linuxd.SystemAuthorizer(layout, log), Log: log,
+		Unattended: unattended, Diagnose: diagnose,
 	})
 	watch := &linuxd.SleepWatch{Log: log, OnSleep: daemon.Sleep, Budget: linuxd.SleepBudget}
 	if err := watch.Start(); err != nil {
@@ -125,6 +130,9 @@ func run(log *linuxd.Logger) error {
 		log.Warn("readiness notification failed: %v", err)
 	}
 	log.Info("asterlinkd %s ready on %s (%s channel)", version, layout.Socket(), channel)
+	// After READY: connect at start (D3, only when the user switched it on) and the automatic sign-in
+	// after an expiry run in the background, inside the same one-at-a-time slot as every command.
+	go daemon.RunUnattended()
 
 	select {
 	case sig := <-signals:

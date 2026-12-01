@@ -23,6 +23,10 @@ const (
 	linuxMetadataNet4 = "169.254.0.0/16"
 )
 
+// LinuxMinKernelMajor and LinuxMinKernelMinor are the supported kernel floor (handoff_linux.md 3),
+// also reported by the daemon's diagnosis.
+const LinuxMinKernelMajor, LinuxMinKernelMinor = linuxMinMajor, linuxMinMinor
+
 // KernelAtLeast reports whether a kernel release ("6.8.0-1073-azure") is at least major.minor.
 func KernelAtLeast(release string, major, minor int) bool {
 	parts := strings.SplitN(release, ".", 3)
