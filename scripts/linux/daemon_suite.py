@@ -542,7 +542,7 @@ class Run:
     # ------------------------------------------------------------------------------------------- driver
     def run(self):
         self.out.mkdir(parents=True, exist_ok=True)
-        self.topo = ns.Topology(self.out, self.tools, ipv6=False, node_v6=False, docker=False)
+        self.topo = ns.Topology(self.out, self.tools, ipv6=False, node_v6=False, docker=False, private_etc=True)
         try:
             # The machine's resolver first: `ip netns exec` binds each namespace's resolv.conf over /etc/resolv.conf, and
             # replacing that file (or unmounting Docker's bind mount) afterwards would take the node's resolver away.
