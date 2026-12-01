@@ -635,6 +635,11 @@ func (s *session) connect() int {
 		}
 		return ExitOK
 	}
+	// The account's own verdict first, as the desktop apps show it instead of a Connect button (no plan, plan ended, data
+	// used up): that, not a later consequence of it, is the reason the user can act on.
+	if e := snap.Entitlement; e != nil && !e.AccountAuthorized && e.Reason != "" {
+		return s.failCode(e.Reason)
+	}
 	type result struct {
 		snap Snapshot
 		err  error

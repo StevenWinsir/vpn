@@ -260,6 +260,9 @@ func (d *Daemon) RunUnattended() {
 		if snap.LastError != nil {
 			code = snap.LastError.Code
 		}
+		if code != "" {
+			d.cfg.Log.Info("the session ended (%s)", code)
+		}
 		if code != "native_session_expired" && code != "native_session_required" {
 			continue
 		}

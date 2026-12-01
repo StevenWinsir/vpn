@@ -228,8 +228,8 @@ class Run(ds.Run):
                 if secret and secret in ps:
                     self.scan_hits.append('ps output')
             samples += 1
+            self.samples = samples
             time.sleep(0.2)
-        self.samples = samples
 
     # ------------------------------------------------------------------------------------------- phases
     def billtest(self):
@@ -309,7 +309,14 @@ class Run(ds.Run):
         exit_who = sh('python3', ns.NETSIM, 'get', 'http://%s/whoami' % WEB4, ns=NS_HOST, check=False, timeout=30).stdout.strip()
         sink_before = self.sink()
         got, sent = self.traffic(down, up)
-        live = self.state()
+        # The counters the daemon shows move when the meter samples (every report interval), not with every byte.
+        live = {}
+
+        def counted():
+            nonlocal live
+            live = self.state()
+            return live.get('download_bytes', 0) > state_before.get('download_bytes', 0)
+        wait_for(counted, 15, step=1.0)
         exit_disconnect, after = self.cli_json('disconnect', timeout=120)
         settled = self.state()
         sink_after = self.sink()
@@ -513,15 +520,24 @@ class Run(ds.Run):
         self.secrets.add(new_password)
         self.control('password', user='life', password=new_password)
         self.control('hits')
-        self.control('session_expire', user='life')
-        ok, st = self.wait_state(lambda s: s.get('state') == 'signed_out' and not s.get('remembered'), 60)
+        before_expiry = self.state()
+        expired = self.control('session_expire', user='life')
+        seen = []
+
+        def refused(s):
+            seen.append('%s/%s/%s' % (s.get('state'), s.get('error_code'), s.get('unattended_error')))
+            return s.get('state') == 'signed_out' and not s.get('remembered')
+        ok, st = self.wait_state(refused, 60)
         time.sleep(30)
         logins = self.logins_since()
         st = self.state()
+        trail = [x for i, x in enumerate(seen) if i == 0 or seen[i - 1] != x]
         self.record('L4-03.refused_password', ok and logins == 1 and not st.get('remembered') and st.get('unattended_error') == 'credentials_refused'
                     and not self.unattended_file().get('exists'),
                     'password changed on the website, then the session expired: %d sign-in attempt(s) in 30 s, remembered %s, reason %s, file '
-                    'removed %s' % (logins, st.get('remembered'), st.get('unattended_error'), not self.unattended_file().get('exists')))
+                    'removed %s (before: %s on %s; expiry answer %s; states seen %s)' % (
+                        logins, st.get('remembered'), st.get('unattended_error'), not self.unattended_file().get('exists'), before_expiry.get('state'),
+                        (before_expiry.get('line') or {}).get('name'), expired, trail[:8]))
         self.world['password_life'] = new_password
 
     def l404(self):
