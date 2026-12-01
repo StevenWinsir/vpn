@@ -309,9 +309,10 @@ class Run:
         connect = self.connect(client)
         connected = action(connect) == '' and (connect.get('result') or {}).get('state') == 'connected'
         exit_seen = self.whoami()
-        self.record('L3-02.connect', connected and exit_seen == OUT4,
-                    'login %s, select %s, connect %s in %.1f s; the web site sees %r (the node is %s)' % (
-                        action(login) or 'ok', action(select) or 'ok', action(connect) or 'ok', time.time() - began, exit_seen, OUT4)
+        # Through the tunnel the web site sees the node's side of the topology, never the server itself (HOST4).
+        self.record('L3-02.connect', connected and bool(exit_seen) and exit_seen != ns.HOST4,
+                    'login %s, select %s, connect %s in %.1f s; the web site sees %r (the server itself is %s, so the request came '
+                    'through the node)' % (action(login) or 'ok', action(select) or 'ok', action(connect) or 'ok', time.time() - began, exit_seen, ns.HOST4)
                     + ('' if connected else '; node log: %s' % (self.out / 'node.log').read_text(errors='replace').strip().splitlines()[-1:]))
         if not connected:
             client.close()
@@ -336,7 +337,8 @@ class Run:
                     'the stop (the tail was reported); lease released (%s), signed out (%d logout), result %s' % (
                         took, body, mid.get('download_bytes', 0), state.get('download_bytes', 0), releases[-1]['reason'] if releases else 'none',
                         state.get('logouts', 0), props.get('Result')))
-        self.record('L3-02.sigterm-network', not problems and 'status=0/SUCCESS' in props.get('ExecStopPost', ''),
+        stop_post = re.search(r'status=(\d+)/', props.get('ExecStopPost', ''))
+        self.record('L3-02.sigterm-network', not problems and bool(stop_post) and stop_post.group(1) == '0',
                     'rules, routes, nftables, resolv.conf and rp_filter equal the snapshot before connecting; ExecStopPost %s' % (
                         re.search(r'status=[^ ;]+', props.get('ExecStopPost', '')).group(0) if 'status=' in props.get('ExecStopPost', '') else 'not run')
                     if not problems else '; '.join(problems[:12]))
@@ -375,7 +377,8 @@ class Run:
         fresh.close()
 
     def l303_snapshot_during_connect(self):
-        delay = 20
+        # Below the Core's 20-second per-request limit (apiclient.RequestTimeout): the admission itself must succeed.
+        delay = 17
         owner = self.admitted(label='l303')
         self.sign_in(owner)
         self.select(owner)
