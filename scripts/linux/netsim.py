@@ -10,7 +10,8 @@ scripts/test-native-linux.py starts each of them inside a namespace with `ip net
                each must come back within --timeout; runs until --stop-file exists, then writes --report
   echo-once    one fresh inbound connection (connect, one line, echo) - prints a JSON verdict
   get          one HTTP GET, printing the body (the driver reads token-gated counters with it)
-  post         one HTTP POST of a JSON body, printing the answer (the backend world's control calls, round 4)
+  post         one HTTP POST of a JSON body (--data -: read from standard input, so a body that carries a test password
+               never appears in a process's arguments), printing the answer (the backend world's control calls, round 4)
   upload       POSTs --bytes bytes to a URL (the traffic sink's /up) and prints a JSON verdict (round 4)
   http         a tiny web server: /whoami answers the caller's address, /generate_204 answers 204, anything
                else 200 "ok"; every request's peer is appended to --log (the cloud metadata service, the
@@ -162,7 +163,8 @@ def get(args):
 
 
 def post(args):
-    request = urllib.request.Request(args.url, data=args.data.encode(), method='POST', headers={'Content-Type': 'application/json'})
+    data = sys.stdin.read() if args.data == '-' else args.data
+    request = urllib.request.Request(args.url, data=data.encode(), method='POST', headers={'Content-Type': 'application/json'})
     try:
         with urllib.request.urlopen(request, timeout=args.timeout) as response:  # noqa: S310 - a loopback test world
             body = response.read().decode()
