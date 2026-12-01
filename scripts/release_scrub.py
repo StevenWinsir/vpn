@@ -364,11 +364,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--self-test', action='store_true')
     parser.add_argument('--scan', help='report the markers in this tree')
-    parser.add_argument('--platform', choices=('macos', 'windows', 'ios', 'android'), default='macos')
+    parser.add_argument('--platform', choices=('macos', 'windows', 'ios', 'android', 'linux'), default='macos')
     args = parser.parse_args()
     if args.self_test:
         failures = []
-        for platform in ('macos', 'windows', 'ios', 'android'):
+        for platform in ('macos', 'windows', 'ios', 'android', 'linux'):
             failures += ['%s: %s' % (platform, f) for f in self_test(platform)]
         for failure in failures:
             print('FAIL', failure)
