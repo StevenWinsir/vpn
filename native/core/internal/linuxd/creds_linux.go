@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -31,6 +32,13 @@ func (s SystemdCreds) run(args []string, input []byte) ([]byte, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, s.Path, args...)
 	cmd.Stdin = bytes.NewReader(input)
+	// The child must not talk to the service manager as if it were the daemon (systemd would log a
+	// refused notification from another PID).
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "NOTIFY_SOCKET=") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	if err := cmd.Run(); err != nil {

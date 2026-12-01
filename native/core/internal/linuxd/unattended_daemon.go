@@ -72,6 +72,44 @@ func (a *autoState) allowed(now time.Time, minLife time.Duration) bool {
 	return a.deliberate || now.Sub(a.autoAt) >= minLife
 }
 
+// tracked is the session the worker watches: recorded when a login or connect succeeds (a session
+// that is signed in and ended between two samples of the worker is not missed) and refreshed by
+// every sample. gen is the Core's generation right after the login: a snapshot taken before that
+// login (still showing the previous session's end) has a lower one and is not mistaken for its end.
+type tracked struct {
+	in, up   bool
+	gen      uint64
+	selected string
+	owner    *Owner
+}
+
+func (d *Daemon) track(change func(*tracked)) {
+	d.trackMu.Lock()
+	change(&d.tracked)
+	d.trackMu.Unlock()
+}
+
+// trackLogin records a session that was just signed in (by a person or by the worker).
+func (d *Daemon) trackLogin() {
+	gen := d.cfg.Core.Snapshot().Generation
+	owner := d.sessions.Current(d.cfg.Core.SignedIn())
+	d.track(func(t *tracked) { *t = tracked{in: true, gen: gen, owner: owner} })
+}
+
+// trackState records whether the session is connected and on which line.
+func (d *Daemon) trackState() {
+	snap := d.cfg.Core.Snapshot()
+	d.track(func(t *tracked) {
+		if !t.in || snap.Generation < t.gen {
+			return
+		}
+		t.up = snap.State == managed.StateConnected || snap.State == managed.StateConnecting || snap.State == managed.StatePreparing
+		if snap.SelectedNodeID != "" {
+			t.selected = snap.SelectedNodeID
+		}
+	})
+}
+
 // transientCodes are failures that say nothing about the password or the plan: the server or the
 // network was not available. Only these are retried.
 var transientCodes = map[string]bool{
@@ -155,6 +193,7 @@ func (d *Daemon) autoconnectCommand(c *conn, request ipc.Request, on bool) ipc.R
 // the machine back in to an account somebody replaced.
 func (d *Daemon) afterDeliberateLogin(c *conn, login *loginPayload, remember bool) {
 	d.auto.deliberateLogin()
+	d.trackLogin()
 	store := d.cfg.Unattended
 	if store == nil {
 		return
@@ -225,12 +264,6 @@ func (d *Daemon) RunUnattended() {
 		d.cfg.Log.Info("connect at start is on (remembered by uid %d)", r.OwnerUID)
 		d.unattended(ctx, "start", r.LastNode, true)
 	}
-	type seen struct {
-		in, up   bool
-		selected string
-		owner    *Owner
-	}
-	var was seen
 	ticker := time.NewTicker(d.cfg.Watch)
 	defer ticker.Stop()
 	for {
@@ -241,21 +274,32 @@ func (d *Daemon) RunUnattended() {
 		}
 		snap := d.cfg.Core.Snapshot()
 		if snap.State != managed.StateSignedOut && snap.State != managed.StateReleased {
-			was.in = true
-			was.up = snap.State == managed.StateConnected || snap.State == managed.StateConnecting || snap.State == managed.StatePreparing
-			if snap.SelectedNodeID != "" {
-				was.selected = snap.SelectedNodeID
-			}
-			if o := d.sessions.Current(true); o != nil {
-				was.owner = o
-			}
+			owner := d.sessions.Current(true)
+			d.track(func(t *tracked) {
+				if !t.in {
+					*t = tracked{in: true, gen: snap.Generation}
+				}
+				if snap.Generation >= t.gen {
+					t.up = snap.State == managed.StateConnected || snap.State == managed.StateConnecting || snap.State == managed.StatePreparing
+					if snap.SelectedNodeID != "" {
+						t.selected = snap.SelectedNodeID
+					}
+					if owner != nil {
+						t.owner = owner
+					}
+				}
+			})
 			continue
 		}
-		if !was.in {
+		var ended tracked
+		d.track(func(t *tracked) {
+			if t.in && snap.Generation > t.gen {
+				ended, *t = *t, tracked{}
+			}
+		})
+		if !ended.in {
 			continue
 		}
-		ended := was
-		was = seen{}
 		code := ""
 		if snap.LastError != nil {
 			code = snap.LastError.Code
@@ -360,6 +404,7 @@ func (d *Daemon) unattendedOnce(parent context.Context, reason, node string, con
 		}
 		d.sessions.SignedIn(r.OwnerUID, ClientCLI, 0)
 		d.auto.automaticLogin(time.Now())
+		d.trackLogin()
 		d.cfg.Log.Info("signed in automatically (%s) for uid %d", reason, r.OwnerUID)
 	}
 	if !connect {
@@ -409,6 +454,7 @@ func (d *Daemon) unattendedOnce(parent context.Context, reason, node string, con
 		return transientCodes[code] && ctx.Err() == nil
 	}
 	d.rememberLine()
+	d.trackState()
 	d.cfg.Log.Info("connected automatically (%s)", reason)
 	return false
 }

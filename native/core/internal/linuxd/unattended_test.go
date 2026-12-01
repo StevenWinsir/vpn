@@ -101,6 +101,9 @@ func d3World(t *testing.T, minLife time.Duration, prepare func(*Unattended)) (*w
 		}
 		c.Unattended = store
 		c.MinAutoLife, c.Retry, c.RetryMax, c.Watch = minLife, 50*time.Millisecond, 200*time.Millisecond, 20*time.Millisecond
+		if os.Getenv("ASTERLINK_SLOW") != "" {
+			c.Watch = time.Second
+		}
 	})
 	go w.daemon.RunUnattended()
 	return w, store
@@ -362,4 +365,36 @@ func TestConnectAtStartWithAWithdrawnLine(t *testing.T) {
 	if s := w.manager.Snapshot(); s.State != managed.StateReady {
 		t.Fatalf("state %s, want ready", s.State)
 	}
+}
+
+// The CI sequence of L4-03 in one run: automatic sign-in, no second one, a deliberate login that
+// re-arms it, then a password changed on the website.
+func TestRearmedThenRefusedPassword(t *testing.T) {
+	w, store := d3World(t, time.Hour, nil)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(w.logs.String())
+		}
+	})
+	cli := rememberAndConnect(t, w)
+	logins := w.api.State().Logins
+	w.api.Expire()
+	w.waitFor("the automatic sign-in", func() bool {
+		return w.api.State().Logins == logins+1 && w.manager.Snapshot().State == managed.StateConnected
+	})
+	w.api.Expire()
+	w.waitFor("the session to end", func() bool { return w.manager.Snapshot().State == managed.StateSignedOut })
+	if os.Getenv("ASTERLINK_SLOW") != "" {
+		time.Sleep(5 * time.Second)
+	}
+	time.Sleep(300 * time.Millisecond)
+	cli.call(CmdDaemonRemember, 0, map[string]bool{"on": true})
+	w.signIn(cli)
+	w.selectLine(cli)
+	w.connect(cli)
+	time.Sleep(300 * time.Millisecond)
+	logins = w.api.State().Logins
+	w.api.SetPassword("changed-on-the-website")
+	w.api.Expire()
+	w.waitFor("one refused attempt", func() bool { r, _ := store.Load(); return w.api.State().Logins == logins+1 && r == nil })
 }

@@ -91,6 +91,8 @@ type Daemon struct {
 
 	// The unattended worker (unattended_daemon.go): its context ends at Shutdown.
 	auto       autoState
+	trackMu    sync.Mutex
+	tracked    tracked
 	baseCtx    context.Context
 	baseCancel context.CancelFunc
 }
@@ -397,8 +399,12 @@ func (d *Daemon) mutate(c *conn, request ipc.Request, frame []byte, login *login
 		}
 	case ipc.CmdConnect:
 		d.rememberLine()
+		d.trackState()
+	case ipc.CmdDisconnect, ipc.CmdSelectNode:
+		d.trackState()
 	case ipc.CmdLogout:
 		d.sessions.SignedOut()
+		d.track(func(t *tracked) { *t = tracked{} })
 		d.cfg.Log.Info("connection %d: uid %d signed out", c.id, c.peer.UID)
 		d.forgetAccount("signed out")
 	}
