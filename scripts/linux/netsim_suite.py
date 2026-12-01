@@ -548,7 +548,8 @@ def run_dns(args, record, linux_native, host_arch):
     subprocess.run(['ip', 'link', 'add', 'dnshost', 'type', 'dummy'], capture_output=True)
     for args_ in (('addr', 'add', '10.77.0.53/32', 'dev', 'dnshost'), ('link', 'set', 'dnshost', 'up'),
                   ('link', 'add', 'asterlink0', 'type', 'dummy'), ('addr', 'add', '198.18.0.1/30', 'dev', 'asterlink0'),
-                  ('addr', 'add', '198.18.0.2/32', 'dev', 'dnshost'), ('link', 'set', 'asterlink0', 'up')):
+                  # on the tunnel link itself: resolved binds a query to the link whose server it is, as on a real TUN
+                  ('addr', 'add', '198.18.0.2/32', 'dev', 'asterlink0'), ('link', 'set', 'asterlink0', 'up')):
         subprocess.run(['ip', *args_], capture_output=True)
     if mechanism == 'resolved':
         # the 'physical' link's own server, as networkd or DHCP would give it to resolved
