@@ -195,7 +195,7 @@
 
 - 风险：若采用 system 协议栈，隧道内 TCP 由内核协议栈终止，数据包从 `asterlink0` 进入 INPUT 链。ufw 默认拒绝入站，firewalld 把未知接口放进 public 区，都可能丢掉这些包，表现为“连上但全部超时”。nftables 中不同表的 accept 互不覆盖，所以在自己的表里放行也无效。
 - 方案（须实测，二选一或组合）：
-  - 对 TCP 使用 gvisor 协议栈或 mixed 协议栈，绕开主机 INPUT 链。
+  - 改用 gvisor 协议栈，让隧道内 TCP 在用户态终止，绕开主机 INPUT 链（mixed 协议栈的 TCP 仍走内核栈，只有 UDP 用 gVisor，帮不上忙；第 1 轮实测更正）。代价：产品 Core 须加入 gVisor，每个架构约多 15 MB。
   - 连接期间做**运行时**放行：firewalld 通过 D-Bus 把隧道接口临时加入 trusted 区（不写永久配置）；ufw 和 iptables 在其链首插入一条只匹配隧道接口的放行规则，断开和恢复时删除。
 - 验收矩阵：ufw 开启、firewalld 开启、纯 nftables 默认拒绝、iptables-legacy、无防火墙，五种主机都能正常转发，断开后防火墙规则与连接前逐条相同。
 
@@ -555,4 +555,41 @@
 - 计划需要变更时（例如第 2 轮的实测推翻了某个预判），先改正文对应段落，再在记录里写明改了什么、为什么改。
 - 发现不属于 Linux 的问题（Core 共用逻辑、其他平台、网站其他部分）时，只记录并报告，不在 Linux 轮次里顺手修改。
 
-（暂无记录）
+### 第 1 轮记录（2026-11-30 至 2026-12-01）
+
+- **分支和 PR**：`worktree-linux-round1-foundation`（worktree `.claude/worktrees/linux-round1`，基于 main `13de702`），PR #123。
+- **做了什么**：
+  - `apps/linux/` 骨架：.env.example（三个键和值与 macOS 相同，有检查守着）、.gitignore、toolchain.lock.json（Go 1.26.6、Mihomo 70f0570 加补丁 asterlink-mihomo-v2、sing-tun v0.4.22、.NET SDK 10.0.401、Avalonia 12.1.6、nfpm 2.49.0 及两个架构的 sha256、三个 runner 标签、支持下限内核 4.18 / systemd 239，每项写明核实方式）。
+  - `scripts/linux_native.py`（交叉编译和直接读文件的 ELF 事实检查）、`scripts/build-native-linux.py`（Debug / Release / --internal，按架构分 public 与 tools，优化构建跑发布审计）、`scripts/test-native-linux.py`（foundation、core、probe 三个套件）。
+  - 发布审计新增 `linux` 平台和基线：只接受 Core 中与 Windows 同口径的包路径残留。
+  - 测试工具 `asterlink-linuxprobe`（Linux 专用，带 `with_gvisor` 编译，不进安装包）和 `scripts/linux/netsim.py`（命名空间里的 DNS、回显、模拟 SSH 会话等角色）。
+  - `.github/workflows/linux.yml`：x64 构建与原生运行、arm64 原生运行、Ubuntu 24.04 和 22.04 上的探针。
+  - `docs/linux-tun-probe.md`：探针方法、结果、未覆盖项和第 2 轮预判。
+- **验收**：
+  - L1-01 PASS。linux/amd64 和 linux/arm64 的 asterlink-core 都是静态 ELF（无解释器段、无动态段）、CGO 关闭、正式构建已去符号；amd64 25,006,242 字节，arm64 23,199,906 字节。版本输出在 x64 runner 和 arm64 runner 上原生运行，都只打印 `0.0.0-ci`，没有引擎信息。证据：运行 46431963419 的产物 linux-build-x64、linux-build-arm64。
+  - L1-02 待定（iOS 重跑中）。Mac 上 darwin 的 go vet、cmd 单测、env 契约、文案守卫和发布审计自检通过；PR 头 `5d43554` 的原有 CI 任务除 iOS 外全部通过。两个 macOS 任务因 GitHub macOS arm64 容量不足未分到机器、0 步取消：Pinned Core compatibility (macos-15) 重跑通过，iOS 正在重跑。本轮没有改动任何构建标签拆分，Core 产品代码未动。
+  - L1-03 PASS。探针报告存档于运行 46431963419 的产物 linux-probe-ubuntu-24.04、linux-probe-ubuntu-22.04；结论和第 2 轮预判见 `docs/linux-tun-probe.md` 第 3、5 节。
+  - L1-04 PASS。foundation 套件的 lock.verified 检查每项都有核实方式；lock.go、lock.mihomo、lock.sing_tun、lock.dotnet、lock.runners、lock.nfpm 与仓库实际一致。
+  - 真机：本轮无真机项。R-10（arm64 真机）的前提“CI 没有 arm64 runner”不成立：仓库公开，`ubuntu-24.04-arm` 可用并已原生运行，R-10 不再需要单独补测。
+- **探针结论摘要**（详见 docs/linux-tun-probe.md）：
+  - system、gvisor、mixed 三种协议栈在临时命名空间里都能经节点转发、DNS 全部进隧道（包括直连路由器和 1.1.1.1 的原始查询）、已建立的“SSH”会话不断、新入站连接可达、断开后无残留；三者装的规则和路由逐条相同。
+  - sing-tun 的规则只把源地址未绑定或在隧道网段的本机流量、以及**所有转发流量**送进隧道，所以本机服务的入站回包天然走物理网卡；转发流量（Docker 发布端口的回包）会进隧道，是第 2 轮的新风险。
+  - 隧道没有全局 IPv6 地址。不开 strict-route 时没有任何 IPv6 规则（有 IPv6 的主机会泄漏）；开 strict-route 只多一条“IPv6 全部不可达”（会切断 IPv6 入站回包）。
+  - auto-redirect 只多一张 nftables 表，没有可观察的收益。
+- **第 2 轮预判**：
+  - 协议栈沿用 system，防火墙问题先用运行时放行解决，只有放行做不到时才改 gvisor；
+  - 不按原样开启 strict-route，IPv6 按 5.5 重新设计并在双栈拓扑实测；
+  - 不开 auto-redirect；
+  - 入站保护对本机进程已由 sing-tun 规则满足，重点改为转发路径，预计用 conntrack 标记；
+  - DNS 三种接管机制保留，但泄漏防护不依赖它们。
+- **偏离计划的地方**：
+  - 交接书说探针“只读”。实际做法是在 runner 上新建两个临时网络命名空间，在其中启动 TUN 并测转发，runner 自己的命名空间从未改动，结束后删除。原因：只读看不到转发、DNS 和入站行为，而这些正是第 2 轮要决策的内容。
+  - L1-01 写的是用 `file` 判断静态链接，实际改为直接解析 ELF 程序头。原因：同一检查要在 Mac 上也能跑，且不依赖外部工具的输出格式。
+  - 探针工具带 `with_gvisor` 编译，产品 Core 不变。原因：产品不含 gVisor，第一次 CI 运行里 gvisor 类变体实际没有启动（sing-tun 建了设备又关掉，只在日志里报错），那次结果作废，并加了“设备消失即启动失败”的检查。
+  - 正文 5.7 更正：mixed 协议栈的 TCP 仍走内核栈，只有 gvisor 能绕开 INPUT 链。
+- **CI 中与本轮代码无关的失败**（前三项在之后的推送上通过，第四项见 L1-02）：Android 任务遇 Maven Central 429；release rehearsal 遇 Go 模块代理流错误；Windows 的 `asterlink-throughput` TestMeasureOnLoopback 在繁忙机器上首字节探测超时；两个 macOS 任务未分到机器。
+- **下一轮注意事项**：
+  - 第 2 轮先做构建标签拆分（5.1）：core 套件的 split.linux_today 记录了 linux/amd64 当前选中的 macOS 实现文件，拆分后它要改成断言“只选中 Linux 实现”。
+  - 探针拓扑和 netsim 角色可直接扩展为 11.1 的 CI 替代测试：加双栈、防火墙、Docker 转发、169.254 元数据。
+  - 探针要以 root 运行：产物须交还给普通用户才能上传，测试节点的临时口令文件不能上传。
+
