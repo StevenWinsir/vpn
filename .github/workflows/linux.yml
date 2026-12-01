@@ -170,6 +170,7 @@ jobs:
             artifacts/native-linux/netsim-arm64-results.json
             artifacts/native-linux/netsim-arm64/**/*.json
             artifacts/native-linux/netsim-arm64/**/*.log
+            artifacts/native-linux/netsim-arm64/**/*.txt
           if-no-files-found: warn
 
   matrix:

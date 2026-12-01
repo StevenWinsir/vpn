@@ -357,6 +357,14 @@ def server_scenario(topo, record, label, soak_seconds, throughput_seconds):
                              'net.ipv4.conf.all.src_valid_mark')):
                 result = sh(*command, ns=NS_HOST, check=False)
                 dump.append('$ %s\n%s%s' % (' '.join(command), result.stdout, result.stderr))
+            # one more attempt while the conntrack table is read (marks show as mark=)
+            retry = subprocess.Popen([IP, 'netns', 'exec', NS_OUT, 'python3', str(NETSIM), 'http-once', '--url',
+                                      'http://%s:%d/' % (HOST4, PUBLISHED_PORT), '--bind', REMOTE4, '--timeout', '6'], stdout=subprocess.PIPE, text=True)
+            time.sleep(1.5)
+            conntrack = sh('sh', '-c', 'grep -h "dport=%d\\|sport=%d" /proc/net/nf_conntrack || echo "(no /proc/net/nf_conntrack entries)"'
+                           % (PUBLISHED_PORT, PUBLISHED_PORT), ns=NS_HOST, check=False)
+            dump.append('$ conntrack entries during a second attempt\n%s%s' % (conntrack.stdout, conntrack.stderr))
+            dump.append('$ second attempt\n%s' % retry.communicate(timeout=20)[0])
             (out / ('%s-published-port-debug.txt' % label)).write_text('\n'.join(dump))
         seen = sh('python3', NETSIM, 'get', 'http://%s/whoami' % WEB4, ns=NS_CTR, check=False).stdout.strip()
         before_bytes = topo.node_bytes()
