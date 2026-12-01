@@ -75,6 +75,15 @@ var messages = map[string]string{
 	"tun_in_use":             "另一个 AsterLink 连接正在运行，请先断开",
 	"network_restore_failed": "上次连接留下的网络设置未能自动恢复，请检查 /etc/resolv.conf 后重试，或联系客服",
 	"dns_unsupported":        "无法配置系统 DNS，请确认 systemd-resolved 或 NetworkManager 运行正常",
+	// Linux daemon (handoff_linux.md 6.2-6.5).
+	"unauthorized":          "当前用户无权使用 AsterLink，请使用 root 账号，或将该用户加入 asterlink 用户组",
+	"peer_rejected":         "请使用已安装的 AsterLink 程序操作",
+	"owner_busy":            "本机的另一位用户正在使用 AsterLink，请等对方退出后再试",
+	"busy":                  "正在处理上一个操作，请稍后再试",
+	"version_mismatch":      "AsterLink 已更新，请重新打开",
+	"login_target_mismatch": "应用安装不完整，请从官网重新下载安装",
+	"device_mismatch":       "设备信息与本机不一致，请重新打开 AsterLink 后再试",
+	"connection_limit":      "已打开的 AsterLink 窗口过多，请关闭一些后再试",
 }
 
 // Message returns the Chinese text for code, or a generic line for unknown codes.

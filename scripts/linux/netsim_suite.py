@@ -62,6 +62,19 @@ def spawn(ns, *command, env=None, log=None, stdout=None):
     return subprocess.Popen(full, env=env, stdout=stdout or log or subprocess.DEVNULL, stderr=subprocess.STDOUT, text=stdout is not None)
 
 
+# The machine's /etc seen through a private overlay. `ip netns exec` bind-mounts a namespace's resolv.conf over
+# /etc/resolv.conf; when a process outside it (asterlinkd under systemd, which sees the machine's own file) atomically
+# replaces /etc/resolv.conf, the kernel detaches every mount on that file in every mount namespace (Linux >= 3.18), and the
+# test node would resolve through the tunnel's resolver. Over an overlay the bind sits on the overlay's own file instead.
+PRIVATE_ETC = ('set -e; d=$(mktemp -d /run/alp-etc.XXXXXX); mount -t tmpfs tmpfs "$d"; mkdir "$d/u" "$d/w"; '
+               'mount -t overlay overlay -o lowerdir=/etc,upperdir="$d/u",workdir="$d/w" /etc; exec "$@"')
+
+
+def spawn_private_etc(ns, *command, log=None):
+    full = ['unshare', '--mount', '--propagation', 'private', '--', 'sh', '-c', PRIVATE_ETC, 'sh', IP, 'netns', 'exec', ns] + [str(c) for c in command]
+    return subprocess.Popen(full, stdout=log or subprocess.DEVNULL, stderr=subprocess.STDOUT)
+
+
 def wait_for(predicate, seconds, step=0.2):
     deadline = time.time() + seconds
     while time.time() < deadline:
@@ -89,8 +102,9 @@ def build_tools(out: Path, arch, linux_native):
 
 
 class Topology:
-    def __init__(self, out: Path, tools: Path, ipv6=False, node_v6=False, docker=True):
+    def __init__(self, out: Path, tools: Path, ipv6=False, node_v6=False, docker=True, private_etc=False):
         self.out, self.tools, self.ipv6, self.node_v6, self.docker = out, tools, ipv6, node_v6, docker
+        self.private_etc = private_etc
         self.processes = []
         self.token = os.urandom(16).hex()
         self.node = None
@@ -180,8 +194,11 @@ class Topology:
         start(spawn(NS_OUT, tools / 'asterlink-trafficsink', '--listen', '%s:%d' % (WEB4, SINK_PORT), env=env, log=open(out / 'sink.log', 'w')))
         ready = out / 'node-ready.json'
         ready.unlink(missing_ok=True)
-        start(spawn(NS_OUT, tools / 'asterlink-testnode', '--listen', OUT4, '--status-listen', '127.0.0.1:0', '--reality-dest', '',
-                    '--ready-file', ready, '--max-seconds', '7200', log=open(out / 'node.log', 'w')))
+        node = ('asterlink-testnode', '--listen', OUT4, '--status-listen', '127.0.0.1:0', '--reality-dest', '', '--ready-file', ready, '--max-seconds', '7200')
+        if self.private_etc:
+            start(spawn_private_etc(NS_OUT, tools / node[0], *node[1:], log=open(out / 'node.log', 'w')))
+        else:
+            start(spawn(NS_OUT, tools / node[0], *node[1:], log=open(out / 'node.log', 'w')))
         start(spawn(NS_HOST, 'python3', NETSIM, 'echo-server', '--listen', '%s:%d' % (HOST4, ECHO_PORT)))
         start(spawn(NS_HOST, 'python3', NETSIM, 'http', '--listen', '0.0.0.0:%d' % HOSTWEB_PORT, '--log', out / 'host-web.log'))
         start(spawn(NS_HOST, 'python3', NETSIM, 'udp-echo', '--listen', '%s:%d' % (HOST4, HOST_UDP_PORT)))

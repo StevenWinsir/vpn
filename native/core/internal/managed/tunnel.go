@@ -152,6 +152,24 @@ func (m *Manager) Disconnect(ctx context.Context) Snapshot {
 	return m.Snapshot()
 }
 
+// Suspend ends a running (or starting) segment because the machine is about to sleep: the
+// Linux daemon calls it inside logind's delay inhibitor (handoff_linux.md 5.10), before the
+// lock is released. Same order as Disconnect (data path closed, tail acknowledged, online
+// lease released as "lifecycle"), and the stop reason tells the user why the VPN is off
+// after waking; nothing reconnects by itself. With no segment it changes nothing, so an idle
+// signed-in session does not show a stop it never had.
+func (m *Manager) Suspend(ctx context.Context) Snapshot {
+	m.mu.Lock()
+	active := m.conn != nil || m.state == StateConnected || m.state == StateConnecting || m.state == StatePreparing
+	m.mu.Unlock()
+	if !active {
+		return m.Snapshot()
+	}
+	m.bumpIntent()
+	_ = m.stopTunnel(ctx, "lifecycle_reconfirmation_required")
+	return m.Snapshot()
+}
+
 // stopTunnel is the one way a segment ends, whether the user asked (reason "") or a
 // guard fired. Order matters: the data path closes first, then the tail is
 // acknowledged, and only then does the state move on. It never starts anything.

@@ -158,6 +158,22 @@ def get(args):
         sys.stdout.write(response.read().decode())
 
 
+def download(args):
+    """GET a URL to the end and report the body size (traffic through the tunnel for the daemon suite)."""
+    began = time.time()
+    try:
+        total = 0
+        with urllib.request.urlopen(args.url, timeout=args.timeout) as response:  # noqa: S310 - a controlled test target
+            while True:
+                chunk = response.read(1 << 16)
+                if not chunk:
+                    break
+                total += len(chunk)
+        print(json.dumps({'ok': True, 'bytes': total, 'seconds': round(time.time() - began, 3)}))
+    except Exception as error:  # noqa: BLE001 - the verdict is the output
+        print(json.dumps({'ok': False, 'error': str(error)[:300], 'seconds': round(time.time() - began, 3)}))
+
+
 def http_serve(args):
     host, port, family = _split(args.listen)
     log = args.log
@@ -299,6 +315,9 @@ def main():
     p = sub.add_parser('get')
     p.add_argument('url')
     p.add_argument('--timeout', type=float, default=10)
+    p = sub.add_parser('download')
+    p.add_argument('url')
+    p.add_argument('--timeout', type=float, default=60)
     p = sub.add_parser('http')
     p.add_argument('--listen', required=True)
     p.add_argument('--log', default='')
@@ -321,7 +340,7 @@ def main():
     p.add_argument('--stop-file', required=True)
     p.add_argument('--report', required=True)
     args = parser.parse_args()
-    {'dns': dns, 'echo-server': echo_server, 'echo-client': echo_client, 'echo-once': echo_once, 'get': get, 'http': http_serve,
+    {'dns': dns, 'echo-server': echo_server, 'echo-client': echo_client, 'echo-once': echo_once, 'get': get, 'download': download, 'http': http_serve,
      'udp-echo': udp_echo, 'udp-once': udp_once, 'http-once': http_once, 'http-poll': http_poll}[args.command](args)
 
 

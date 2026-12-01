@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build the Linux client binaries for linux/amd64 and linux/arm64 (handoff_linux.md round 1).
 
-Round 1 builds the shared Go Core and the test tools; asterlinkd and the CLI join in rounds 3-4, the GUI in round 6,
-the packages in round 5. Output (a new directory per run, so evidence is never overwritten):
+Round 1 built the shared Go Core and the test tools; from round 3 the product is asterlinkd (the Core in-process), the CLI
+joins in round 4, the GUI in round 6, the packages in round 5. Output (a new directory per run, so evidence is never overwritten):
 
   artifacts/native-linux/<run-id>/<arch>/public/   product binaries (what a package will contain)
   artifacts/native-linux/<run-id>/<arch>/tools/    test tools (never packaged)
@@ -11,7 +11,7 @@ the packages in round 5. Output (a new directory per run, so evidence is never o
 Every binary is CGO-free and verified to be a static ELF of the right machine. Debug builds stamp the engine revision
 (as on macOS/Windows); optimized builds (Release, --internal) strip symbols, stamp nothing and must pass
 scripts/release_scrub.py with the 'linux' baseline. The env file is validated with scripts/native_env.py; Release needs
-APP_ENV=release, Debug and --internal need development. Its values are compiled into asterlinkd from round 3.
+APP_ENV=release, Debug and --internal need development. APP_ENV and API_BASE_URL are compiled into asterlinkd.
 """
 import argparse
 import hashlib
@@ -40,19 +40,22 @@ def mihomo_revision() -> str:
                           capture_output=True, text=True, check=True).stdout.strip()
 
 
-def build(out: Path, arches, app_version, optimized, tools=True):
-    """Builds into out/<arch>/{public,tools}; returns (info, problems)."""
+def build(out: Path, arches, app_version, optimized, tools=True, env_values=None):
+    """Builds into out/<arch>/{public,tools}; returns (info, problems). env_values are the validated env file's values: its
+    APP_ENV and API_BASE_URL are compiled into asterlinkd (the daemon pins every login to them, handoff_linux.md 6.3)."""
     revision = mihomo_revision()
     ldflags = '-X main.version=%s' % app_version
     if not optimized:
         ldflags += ' -X main.mihomoRevision=%s' % revision
+    env_values = env_values or native_env.load_env_file(ROOT / 'apps/linux/.env.example')
+    daemon_flags = ldflags + ' -X main.apiBase=%s -X main.channel=%s' % (env_values['API_BASE_URL'], env_values['APP_ENV'])
     info, problems = {'arches': {}}, []
     for arch in arches:
         entry = info['arches'][arch] = {'public': {}, 'tools': {}}
         for kind, names in (('public', linux_native.PRODUCT), ('tools', linux_native.TOOLS if tools else ())):
             for name in names:
                 target = out / arch / kind / name
-                flags = ldflags if name == 'asterlink-core' else ''
+                flags = {'asterlink-core': ldflags, 'asterlinkd': daemon_flags}.get(name, '')
                 process = linux_native.go_build(name, arch, target, flags, optimized=optimized)
                 if process.returncode != 0:
                     problems.append('%s/%s: build failed: %s' % (arch, name, process.stderr[-800:]))
@@ -115,7 +118,7 @@ def main():
     out.mkdir(parents=True)
     patch = prepare_mihomo.prepare()
     arches = linux_native.ARCHES if args.arch == 'all' else (args.arch,)
-    info, problems = build(out, arches, args.app_version, optimized, tools=not args.no_tools)
+    info, problems = build(out, arches, args.app_version, optimized, tools=not args.no_tools, env_values=values)
     info.update({'configuration': args.configuration, 'internal': args.internal, 'app_version': args.app_version,
                  'channel': values['APP_ENV'], 'env_file': env_file.name, 'mihomo_patch': patch['id'],
                  'problems': problems})

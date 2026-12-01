@@ -15,9 +15,14 @@ CORE = ROOT / 'native' / 'core'
 
 ARCHES = ('amd64', 'arm64')
 ELF_MACHINE = {'amd64': 0x3E, 'arm64': 0xB7}
-# Product binaries go to public/; test tools to tools/ and never into a package (handoff_linux.md 9.3).
-PRODUCT = ('asterlink-core',)
-TOOLS = ('asterlink-tuntest', 'asterlink-linuxprobe', 'asterlink-testnode', 'asterlink-trafficsink', 'asterlink-linuxnet', 'asterlink-throughput')
+# Product binaries go to public/; test tools to tools/ and never into a package (handoff_linux.md 9.3). From round 3 the
+# product is the daemon, which embeds the Core in-process (handoff_linux.md 2.2); asterlink-core is no longer packaged on
+# Linux and stays a tool (the round-2 topology uses its --recover-network). The command line joins in round 4.
+PRODUCT = ('asterlinkd',)
+TOOLS = ('asterlink-core', 'asterlink-tuntest', 'asterlink-linuxprobe', 'asterlink-testnode', 'asterlink-trafficsink', 'asterlink-linuxnet',
+         'asterlink-throughput', 'asterlink-daemontest')
+# Test-only packages that a product binary must never link (checked from `go list -deps`).
+TEST_ONLY_PACKAGES = ('asterlink/core/internal/testapi', 'asterlink/core/internal/harness')
 # Build tags per binary. Products carry none. The probe also compiles the gVisor stack, which the product does not
 # include, so that round 1 can measure the gvisor/mixed variants for the round-2 stack choice (docs/linux-tun-probe.md).
 TAGS = {'asterlink-linuxprobe': 'with_gvisor'}
