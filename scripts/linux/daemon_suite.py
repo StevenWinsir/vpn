@@ -414,6 +414,7 @@ class Run:
     def l304_users_and_ownership(self):
         cases = []
         bob = Client(CLI, user='bob', label='bob')
+        bob_hello = bob.hello
         cases.append(('not in the group, no desktop session', code(bob.hello) == 'unauthorized', code(bob.hello)))
         bob.close()
         stray = Client(STRAY, user='alice', label='stray')
@@ -471,8 +472,14 @@ class Run:
         self.record('L3-04.held', (held.get('result') or {}).get('state') == 'connected' and ended and after.get('active_leases') == 0 and state == 'signed_out',
                     'desktop app session connected, then its connection closed: signed out %s, active leases %d, releases %s, daemon state %s' % (
                         ended, after.get('active_leases', -1), [r['reason'] for r in after.get('releases') or []][-2:], state))
-        self.record('L3-04.polkit', False, 'the polkit grant needs an active local desktop session, which a CI machine does not have; the decision '
-                    'logic is unit-tested (TestPeerAuthorization); real desktops are re-test R-08', status='BLOCKED')
+        # The polkit GRANT needs an active local desktop session, which no CI machine has (re-test R-08; the decision logic is
+        # unit-tested in TestPeerAuthorization). What a machine with polkit proves is the refusal: bob was asked about and denied.
+        polkit = systemctl('is-active', 'polkit').stdout.strip() == 'active'
+        if polkit:
+            bob_uid = pwd.getpwnam('bob').pw_uid
+            unanswered = 'polkit unavailable for uid %d' % bob_uid in self.journal()
+            self.record('L3-04.polkit-refusal', not unanswered and code(bob_hello) == 'unauthorized',
+                        'polkit is running and answered for uid %d (no active local session): %s' % (bob_uid, code(bob_hello)))
 
     def l305_sleep(self):
         client = self.admitted(label='sleep')
