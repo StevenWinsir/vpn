@@ -104,6 +104,11 @@ def run_foundation():
         record('env.example', set(values) == set(native_env.ALLOWED), 'accepted: ' + ', '.join(sorted(values)))
     except native_env.EnvError as error:
         record('env.example', False, str(error))
+    # handoff_linux.md 5.8: the network managers leave the Core's device alone (packaged in round 5).
+    nm = (LINUX / 'packaging' / 'networkmanager' / '90-asterlink.conf').read_text()
+    networkd = (LINUX / 'packaging' / 'systemd-networkd' / '10-asterlink.network').read_text()
+    record('packaging.unmanaged', 'unmanaged-devices=interface-name:asterlink*' in nm and 'Name=asterlink*' in networkd
+           and 'Unmanaged=yes' in networkd, 'NetworkManager and systemd-networkd fragments mark asterlink* unmanaged')
     strip = lambda text: [line for line in text.splitlines() if line and not line.startswith('#')]
     macos = (ROOT / 'apps' / 'macos' / '.env.example').read_text()
     record('env.same_keys_as_macos', strip(macos) == strip((LINUX / '.env.example').read_text()), 'public build values identical to macOS')
@@ -412,7 +417,10 @@ def run_probe(args):
 APT = 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq >/dev/null && apt-get install -y -qq --no-install-recommends %s >/dev/null'
 DNF = 'dnf -y -q install %s >/dev/null'
 # name: (image, setup shell, inner arguments). Each runs in its own privileged container: the container IS the throw-away
-# machine whose firewall or resolver is configured (handoff_linux.md 11.1); the runner keeps its own configuration.
+# machine whose firewall or resolver is configured (handoff_linux.md 11.1); the runner keeps its own configuration. The
+# server topology itself runs in one as well: on the runners /etc/resolv.conf is a link into systemd-resolved's directory,
+# and `ip netns exec` mounts the namespace's file onto the link's TARGET, so a namespace on the runner still looks like a
+# resolved host and reaches the runner's own resolver (first CI run of round 2). The kernel and its TUN are the runner's.
 CONTAINERS = {
     'fw-ufw': ('ubuntu:24.04', APT % 'python3 iproute2 iptables nftables ufw procps kmod',
                ['--suite', 'netsim', '--firewall', 'ufw', '--profile', 'short']),
@@ -425,10 +433,18 @@ CONTAINERS = {
                            + ' && update-alternatives --set iptables /usr/sbin/iptables-legacy >/dev/null'
                            + ' && update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy >/dev/null',
                            ['--suite', 'netsim', '--firewall', 'iptables-legacy', '--profile', 'short']),
+    'netsim-ubuntu-24.04': ('ubuntu:24.04', APT % 'python3 iproute2 iptables nftables procps kmod',
+                            ['--suite', 'netsim', '--profile', 'full']),
+    'netsim-ubuntu-22.04': ('ubuntu:22.04', APT % 'python3 iproute2 iptables nftables procps kmod',
+                            ['--suite', 'netsim', '--profile', 'full']),
+    'netsim-short': ('ubuntu:24.04', APT % 'python3 iproute2 iptables nftables procps kmod',
+                     ['--suite', 'netsim', '--profile', 'short']),
     'dns-resolved': ('ubuntu:24.04', APT % 'python3 iproute2 systemd-resolved dbus kmod'
-                     + '; mkdir -p /run/dbus /run/systemd/resolve && dbus-daemon --system --fork'
-                     + ' && (umount /etc/resolv.conf || true) && ln -sf ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf'
-                     + ' && (/usr/lib/systemd/systemd-resolved >/out/resolved.log 2>&1 &) && sleep 3',
+                     + '; mkdir -p /run/dbus && dbus-daemon --system --fork'
+                     + ' && (umount /etc/resolv.conf || true) && rm -f /etc/resolv.conf'
+                     + ' && ln -s ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf'
+                     + ' && (/usr/lib/systemd/systemd-resolved >/out/resolved.log 2>&1 &)'
+                     + ' && for i in $(seq 30); do resolvectl status >/dev/null 2>&1 && break; sleep 0.5; done && resolvectl status | head -5',
                      ['--suite', 'dns', '--dns', 'resolved']),
     'dns-networkmanager': ('fedora:latest', DNF % 'python3 iproute NetworkManager dbus-daemon kmod'
                            + ' && mkdir -p /run/dbus /etc/NetworkManager/conf.d && dbus-daemon --system --fork'
@@ -459,7 +475,7 @@ def run_container(args):
     command = ['docker', 'run', '--rm', '--privileged', '-v', '%s:/src:ro' % ROOT, '-v', '%s:/tools:ro' % tools, '-v', '%s:/out' % out,
                image, 'bash', '-c', script]
     began = time.time()
-    run = subprocess.run(command, capture_output=True, text=True, timeout=1800)
+    run = subprocess.run(command, capture_output=True, text=True, timeout=3300)
     (out / 'container.log').write_text(run.stdout + run.stderr)
     inner_results = out / 'inner-results.json'
     if not inner_results.exists():

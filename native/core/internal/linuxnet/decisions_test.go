@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 )
 
@@ -103,11 +104,17 @@ func TestStoreLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(filepath.Join(s.Dir, RecordName))
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("record mode: %v %v", info, err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if dir, _ := os.Stat(s.Dir); dir.Mode().Perm() != 0o700 {
-		t.Fatalf("state dir mode %v", dir.Mode())
+	// Permission bits are a Unix property; Windows only compiles this package's portable part.
+	if runtime.GOOS != "windows" {
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("record mode %v", info.Mode())
+		}
+		if dir, _ := os.Stat(s.Dir); dir.Mode().Perm() != 0o700 {
+			t.Fatalf("state dir mode %v", dir.Mode())
+		}
 	}
 	r, found, err := s.Load()
 	if err != nil || !found || r.Device != "asterlink0" || r.Tun == nil || r.Version != RecordVersion {

@@ -185,7 +185,11 @@ func diff(before, after snapshot) []string {
 	if added := newDevices(before); len(added) > 0 {
 		problems = append(problems, "TUN still present: "+strings.Join(added, ","))
 	}
-	return append(problems, linuxnet.DiffSnapshots(before.Sections, after.Sections)...)
+	real, artefacts := linuxnet.FirewalldArtefacts(linuxnet.DiffSnapshots(before.Sections, after.Sections))
+	if len(artefacts) > 0 {
+		fmt.Printf("note: firewalld kept %d line(s) of trusted-zone chains it created (configuration identical; gone at its next reload)\n", len(artefacts))
+	}
+	return append(problems, real...)
 }
 
 func platformCleanup() {}

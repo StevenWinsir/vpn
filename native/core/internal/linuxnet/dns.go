@@ -39,6 +39,48 @@ var (
 	settle = 5 * time.Second
 )
 
+// procRoot is /proc; a variable only for tests.
+var procRoot = "/proc"
+
+// resolvedNamespace tells whether systemd-resolved runs in this process's network namespace. known
+// is false when that cannot be told (no /proc access, resolved not running). A resolved in another
+// namespace does not serve this one at all, and a link index sent to it would name one of ITS
+// interfaces: inside `ip netns exec`, resolv.conf can still look like resolved's because the
+// namespace's file is mounted onto the link's target (handoff_linux.md round 2, first CI run).
+func resolvedNamespace() (same, known bool) {
+	self, err := os.Readlink(filepath.Join(procRoot, "self", "ns", "net"))
+	if err != nil {
+		return false, false
+	}
+	entries, _ := os.ReadDir(procRoot)
+	for _, e := range entries {
+		if e.Name() == "" || e.Name()[0] < '0' || e.Name()[0] > '9' {
+			continue
+		}
+		comm, err := os.ReadFile(filepath.Join(procRoot, e.Name(), "comm"))
+		if err != nil || strings.TrimSpace(string(comm)) != "systemd-resolve" { // the kernel keeps 15 bytes of "systemd-resolved"
+			continue
+		}
+		ns, err := os.Readlink(filepath.Join(procRoot, e.Name(), "ns", "net"))
+		if err != nil {
+			return false, false
+		}
+		return ns == self, true
+	}
+	return false, false
+}
+
+// checkResolved: resolved must answer and must serve this network namespace.
+func checkResolved() error {
+	if same, known := resolvedNamespace(); known && !same {
+		return fmt.Errorf("%w: systemd-resolved serves another network namespace", ErrDNSUnsupported)
+	}
+	if _, err := Run("resolvectl", "status", "--no-pager"); err != nil {
+		return fmt.Errorf("%w: systemd-resolved does not answer: %v", ErrDNSUnsupported, err)
+	}
+	return nil
+}
+
 // DNSOptions name the tunnel device and its resolver.
 type DNSOptions struct {
 	Device string
@@ -112,8 +154,8 @@ func (s *Store) setDNS(device string, change *DNSChange) error {
 // and the default-route flag. resolved then sends every query to that link only. The settings
 // belong to the link: resolved drops them by itself when the link disappears.
 func (s *Store) captureResolved(o DNSOptions) error {
-	if _, err := Run("resolvectl", "status", "--no-pager"); err != nil {
-		return fmt.Errorf("%w: systemd-resolved does not answer: %v", ErrDNSUnsupported, err)
+	if err := checkResolved(); err != nil {
+		return err
 	}
 	if err := s.setDNS(o.Device, &DNSChange{Mechanism: MechanismResolved, Link: o.Device}); err != nil {
 		return err
@@ -378,9 +420,7 @@ func CheckDNS() error {
 	}
 	switch DetectMechanism(rc) {
 	case MechanismResolved:
-		if _, err := Run("resolvectl", "status", "--no-pager"); err != nil {
-			return fmt.Errorf("%w: systemd-resolved does not answer: %v", ErrDNSUnsupported, err)
-		}
+		return checkResolved()
 	case MechanismNetworkManager:
 		if out, err := Run("nmcli", "-t", "-f", "RUNNING", "general"); err != nil || strings.TrimSpace(out) != "running" {
 			return fmt.Errorf("%w: NetworkManager does not answer: %v", ErrDNSUnsupported, err)

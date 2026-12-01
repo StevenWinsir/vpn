@@ -151,8 +151,9 @@ def check_platform_split():
         return out.stdout.split() if out.returncode == 0 else None
 
     expectations = [
-        ('./internal/network', ['network_windows.go'], ['network_other.go', 'network_darwin.go']),
-        ('./internal/engine', ['platform_windows.go', 'sysdns_windows.go', 'ipv6_windows.go'], ['sysdns.go', 'ipv6_route.go', 'platform_unix.go']),
+        ('./internal/network', ['network_windows.go'], ['network_other.go', 'network_darwin.go', 'network_linux.go']),
+        ('./internal/engine', ['platform_windows.go', 'sysdns_windows.go', 'ipv6_windows.go'],
+         ['sysdns_darwin.go', 'ipv6_route_darwin.go', 'platform_darwin.go', 'platform_linux.go', 'platform_other.go']),
         ('./cmd/asterlink-core', ['ipc_windows.go'], ['ipc_unix.go']),
     ]
     for package, wanted, forbidden in expectations:
@@ -160,9 +161,10 @@ def check_platform_split():
         ok = got is not None and all(f in got for f in wanted) and not any(f in got for f in forbidden)
         record('split.windows.' + package.strip('./').replace('/', '_'), ok,
                'windows/amd64 selects %s and none of %s' % (wanted, forbidden) if ok else 'selected files: %s' % got)
+    # handoff_linux.md round 2: Linux has its own network layer now; the placeholder serves other hosts only.
     got = files('./internal/network', linux)
-    record('split.linux_keeps_placeholder', bool(got) and 'network_other.go' in got and 'network_windows.go' not in got,
-           'non-Windows CI hosts still use the test placeholder: %s' % got)
+    record('split.linux_own_layer', bool(got) and 'network_linux.go' in got and 'network_other.go' not in got and 'network_windows.go' not in got,
+           'linux/amd64 selects its own network layer: %s' % got)
 
 
 def check_cross_build(out_dir, names=('asterlink-core', 'asterlink-tuntest', 'asterlink-billtest', 'asterlink-trafficsink', 'asterlink-throughput')):

@@ -30,7 +30,8 @@ func (f *fakeTools) run(name string, args ...string) (string, error) {
 func withFakes(t *testing.T, resolv string, tools *fakeTools, links ...string) *Store {
 	t.Helper()
 	dir := t.TempDir()
-	oldPath, oldRun, oldLink, oldSettle := ResolvPath, Run, linkExists, settle
+	oldPath, oldRun, oldLink, oldSettle, oldProc := ResolvPath, Run, linkExists, settle, procRoot
+	procRoot = filepath.Join(dir, "no-proc") // the test host's own processes never decide
 	ResolvPath = filepath.Join(dir, "etc", "resolv.conf")
 	_ = os.MkdirAll(filepath.Dir(ResolvPath), 0o755)
 	if resolv != "" {
@@ -41,7 +42,7 @@ func withFakes(t *testing.T, resolv string, tools *fakeTools, links ...string) *
 	Run = tools.run
 	linkExists = func(name string) bool { return slices.Contains(links, name) }
 	settle = 0
-	t.Cleanup(func() { ResolvPath, Run, linkExists, settle = oldPath, oldRun, oldLink, oldSettle })
+	t.Cleanup(func() { ResolvPath, Run, linkExists, settle, procRoot = oldPath, oldRun, oldLink, oldSettle, oldProc })
 	return &Store{Dir: filepath.Join(dir, "state")}
 }
 
@@ -256,5 +257,75 @@ func TestSnapshotNormalisation(t *testing.T) {
 		if got := NormaliseLine(in); got != want {
 			t.Errorf("%q -> %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestNftWithContext(t *testing.T) {
+	ruleset := "table inet filter {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t\tct state established accept\n\t}\n\tset s {\n\t\ttype ipv4_addr\n\t}\n}\ntable inet firewalld {\n\tchain filter_IN_trusted {\n\t\taccept\n\t}\n}\n"
+	got := lines(NftWithContext(ruleset))
+	want := []string{"table inet filter", "table inet filter/chain input", "table inet filter/chain input: ct state established accept",
+		"table inet filter/chain input: type filter hook input priority filter; policy drop;", "table inet filter/: set s {", "table inet filter/: type ipv4_addr",
+		"table inet firewalld", "table inet firewalld/chain filter_IN_trusted", "table inet firewalld/chain filter_IN_trusted: accept"}
+	if !reflect.DeepEqual(got, sortedCopy(want)) {
+		t.Fatalf("%q", got)
+	}
+}
+
+func sortedCopy(in []string) []string {
+	out := append([]string(nil), in...)
+	slices.Sort(out)
+	return out
+}
+
+func TestFirewalldArtefacts(t *testing.T) {
+	diffs := []string{
+		"nft list ruleset: +table inet firewalld/chain filter_IN_trusted",
+		"nft list ruleset: +table inet firewalld/chain filter_IN_trusted: accept",
+		"nft list ruleset: +table inet firewalld/chain filter_INPUT_ZONES: iifname \"x\" goto filter_IN_public",
+		"ip -4 rule show: +9069: from all fwmark 0x1000000/0x1000000 lookup main",
+	}
+	real, artefacts := FirewalldArtefacts(diffs)
+	if len(artefacts) != 2 || len(real) != 2 {
+		t.Fatalf("real %v artefacts %v", real, artefacts)
+	}
+	real, artefacts = FirewalldArtefacts(append(diffs, "firewall-cmd --list-all-zones: +  interfaces: asterlink0"))
+	if len(artefacts) != 0 || len(real) != 5 {
+		t.Fatal("a changed firewalld configuration makes every difference real")
+	}
+}
+
+// A resolved in another network namespace (a namespace on a host whose resolv.conf links into
+// resolved's directory) is never driven: the link index would name one of ITS interfaces.
+func TestResolvedInAnotherNamespaceIsNotDriven(t *testing.T) {
+	tools := &fakeTools{}
+	s := withFakes(t, "", tools, "asterlink0")
+	if err := os.Symlink("../run/systemd/resolve/stub-resolv.conf", ResolvPath); err != nil {
+		t.Fatal(err)
+	}
+	proc := t.TempDir()
+	old := procRoot
+	procRoot = proc
+	t.Cleanup(func() { procRoot = old })
+	mk := func(pid, comm, ns string) {
+		_ = os.MkdirAll(filepath.Join(proc, pid, "ns"), 0o755)
+		_ = os.WriteFile(filepath.Join(proc, pid, "comm"), []byte(comm+"\n"), 0o644)
+		_ = os.Symlink(ns, filepath.Join(proc, pid, "ns", "net"))
+	}
+	mk("self", "asterlink-core", "net:[4026532900]")
+	mk("612", "systemd-resolve", "net:[4026531840]")
+	if _, _, err := s.CaptureDNS(opts); !errors.Is(err, ErrDNSUnsupported) || !strings.Contains(err.Error(), "another network namespace") {
+		t.Fatalf("got %v", err)
+	}
+	if len(tools.calls) != 0 {
+		t.Fatalf("resolvectl must not be called: %v", tools.calls)
+	}
+	if err := CheckDNS(); !errors.Is(err, ErrDNSUnsupported) {
+		t.Fatalf("preflight: %v", err)
+	}
+	// Same namespace: driven as usual.
+	_ = os.Remove(filepath.Join(proc, "612", "ns", "net"))
+	_ = os.Symlink("net:[4026532900]", filepath.Join(proc, "612", "ns", "net"))
+	if err := CheckDNS(); err != nil {
+		t.Fatalf("same namespace: %v", err)
 	}
 }

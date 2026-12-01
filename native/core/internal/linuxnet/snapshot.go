@@ -77,6 +77,9 @@ func Snapshot(stateDir string) map[string][]string {
 			out[key] = []string{"unavailable: " + strings.TrimSpace(text)}
 			continue
 		}
+		if command[0] == "nft" {
+			text = NftWithContext(text)
+		}
 		out[key] = lines(text)
 	}
 	if text, err := Run("firewall-cmd", "--list-all-zones"); err == nil {
@@ -145,3 +148,57 @@ func DiffSnapshots(before, after map[string][]string) []string {
 	}
 	return diffs
 }
+
+// NftWithContext prefixes every rule line of `nft list ruleset` with its table and chain
+// ("table inet filter/chain input: tcp dport 22 accept"), so a line-set comparison still says where
+// a difference is. Lines of a chain are otherwise indistinguishable ("accept", "}").
+func NftWithContext(ruleset string) string {
+	var b strings.Builder
+	table, chain := "", ""
+	for _, raw := range strings.Split(ruleset, "\n") {
+		line := strings.TrimSpace(raw)
+		switch {
+		case strings.HasPrefix(line, "table "):
+			table, chain = strings.TrimSuffix(strings.TrimSpace(line), " {"), ""
+			b.WriteString(table + "\n")
+		case strings.HasPrefix(line, "chain ") && strings.HasSuffix(line, "{"):
+			chain = strings.TrimSuffix(line, " {")
+			b.WriteString(table + "/" + chain + "\n")
+		case line == "}" || line == "":
+			if chain != "" && line == "}" {
+				chain = ""
+			} else if line == "}" {
+				table = ""
+			}
+		default:
+			b.WriteString(table + "/" + chain + ": " + line + "\n")
+		}
+	}
+	return b.String()
+}
+
+// FirewalldArtefacts separates one known firewalld behaviour from real differences: when a zone
+// gets its first interface, firewalld creates that zone's chains in its own nftables table and
+// keeps them, empty of interfaces and unreferenced, until its next reload. The Core's allowance
+// activates the trusted zone at runtime and removes the interface again; firewalld's configuration
+// (--list-all-zones) is then identical, and only those chains remain. They count as artefacts only
+// when that configuration section shows no difference at all.
+func FirewalldArtefacts(diffs []string) (real, artefacts []string) {
+	configChanged := false
+	for _, d := range diffs {
+		if strings.HasPrefix(d, "firewall-cmd --list-all-zones: ") {
+			configChanged = true
+		}
+	}
+	for _, d := range diffs {
+		rest, ok := strings.CutPrefix(d, "nft list ruleset: +table inet firewalld/chain ")
+		name, _, _ := strings.Cut(rest, ":")
+		if ok && !configChanged && strings.Contains(name, "_trusted") {
+			artefacts = append(artefacts, d)
+			continue
+		}
+		real = append(real, d)
+	}
+	return real, artefacts
+}
+

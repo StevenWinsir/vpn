@@ -247,12 +247,25 @@ class Topology:
         return process, line.strip()
 
 
-def diff(before, after):
+def diff(before, after, artefacts=None):
+    """Snapshot differences, like linuxnet.DiffSnapshots. firewalld's trusted-zone chains, which it keeps until its next reload
+    after the Core removed its interface, are moved to `artefacts` when firewalld's own configuration is unchanged
+    (linuxnet.FirewalldArtefacts)."""
     problems = []
     for key in sorted(set(before) | set(after)):
-        was, now = set(before.get(key, [])), set(after.get(key, []))
+        was, now = set(before.get(key) or []), set(after.get(key) or [])
         problems += ['%s: +%s' % (key, line) for line in sorted(now - was)]
         problems += ['%s: -%s' % (key, line) for line in sorted(was - now)]
+    if not any(p.startswith('firewall-cmd --list-all-zones: ') for p in problems):
+        kept = []
+        for p in problems:
+            prefix = 'nft list ruleset: +table inet firewalld/chain '
+            if p.startswith(prefix) and '_trusted' in p[len(prefix):].split(':', 1)[0]:
+                if artefacts is not None:
+                    artefacts.append(p)
+                continue
+            kept.append(p)
+        problems = kept
     return problems
 
 
@@ -366,9 +379,11 @@ def server_scenario(topo, record, label, soak_seconds, throughput_seconds):
     code = stop(engine)
     time.sleep(3)
     after = topo.snapshot()
-    left = diff(before, after)
+    artefacts = []
+    left = diff(before, after, artefacts)
+    note = '' if not artefacts else ' (firewalld kept %d line(s) of the trusted-zone chains it created; its configuration is identical)' % len(artefacts)
     record('netsim.%s.L2-02-restored' % label, code == 0 and not left,
-           'disconnect (SIGTERM) exit %d; snapshot after equals before' % code if not left else 'leftovers: %s' % '; '.join(left[:12]))
+           ('disconnect (SIGTERM) exit %d; snapshot after equals before' % code + note) if not left else 'leftovers: %s' % '; '.join(left[:12]))
     for family, (process, stop_file, report) in sessions.items():
         stop_file.write_text('')
         try:
@@ -440,14 +455,19 @@ def firewall_setup(kind):
         rules = ('table inet filter {\n chain input {\n  type filter hook input priority 0; policy drop;\n'
                  '  ct state established,related accept\n  iif "lo" accept\n  meta l4proto { icmp, ipv6-icmp } accept\n'
                  '  tcp dport { %d, %d } accept\n  udp dport %d accept\n }\n}\n' % (ECHO_PORT, HOSTWEB_PORT, HOST_UDP_PORT))
-        subprocess.run(['ip', 'netns', 'exec', NS_HOST, 'nft', '-f', '-'], input=rules, text=True, check=True, capture_output=True)
+        path = Path('/tmp/asterlink-netsim-firewall.nft')
+        path.write_text(rules)
+        loaded = sh('nft', '-f', path, ns=NS_HOST, check=False)
+        if loaded.returncode != 0:
+            raise RuntimeError('nft -f: %s' % loaded.stderr.strip())
         return sh('nft', 'list', 'ruleset', ns=NS_HOST).stdout
     if kind == 'iptables-legacy':
         for tool in ('iptables', 'ip6tables'):
             for rule in (('-A', 'INPUT', '-m', 'conntrack', '--ctstate', 'RELATED,ESTABLISHED', '-j', 'ACCEPT'), ('-A', 'INPUT', '-i', 'lo', '-j', 'ACCEPT'),
                          ('-A', 'INPUT', '-p', 'tcp', '--dport', str(ECHO_PORT), '-j', 'ACCEPT'), ('-A', 'INPUT', '-p', 'tcp', '--dport', str(HOSTWEB_PORT), '-j', 'ACCEPT'),
                          ('-A', 'INPUT', '-p', 'udp', '--dport', str(HOST_UDP_PORT), '-j', 'ACCEPT'), ('-P', 'INPUT', 'DROP')):
-                sh(tool, *rule, ns=NS_HOST)
+                # ip6tables fails where IPv6 is disabled (the IPv4-only variant); IPv4 must succeed.
+                sh(tool, *rule, ns=NS_HOST, check=tool == 'iptables')
         return sh('iptables', '-V', ns=NS_HOST).stdout + sh('iptables-save', ns=NS_HOST).stdout
     return 'no firewall'
 
