@@ -137,7 +137,8 @@ class Run(cs.Run):
         settled = self.state(as_user=None)
         ledger_after = self.control('ledger', user='soak')
         after_net = self.topo.snapshot()
-        problems = ns.diff(before_net, after_net)
+        # /var/lib/asterlink's listing is part of the snapshot but is the daemon's data, not network state.
+        problems = [line for line in ns.diff(before_net, after_net) if not line.startswith('state directory')]
         if Path('/etc/resolv.conf').read_text() != resolv_before:
             problems.append('/etc/resolv.conf differs after disconnecting')
         (self.out / 'soak-summary.json').write_text(json.dumps({'samples': len(samples), 'seconds': self.seconds, 'package': self.installed,

@@ -335,9 +335,15 @@ class Run(ds.Run):
         except ValueError:
             return {}
 
+    def root_diff(self):
+        """Network differences of the machine namespace since the start. The snapshot also lists /var/lib/asterlink, whose
+        content is judged separately by the data rule of each format (kept by remove, gone after purge or rpm erase)."""
+        return [line for line in ns.diff(self.root_before, self.root_snapshot()) if not line.startswith('state directory')]
+
     def residue(self):
         """(left, systemd runtime bookkeeping): every path named *asterlink* outside the test's own folders."""
-        test = ('/src', '/tools', '/out', '/proc', '/sys', '/etc/netns', '/run/netns', '/run/alp-etc', '/usr/local/bin/python3')
+        # /tmp/asterlink-testnode-*: the test node of the topology (scripts/linux/netsim_suite.py), not the package.
+        test = ('/src', '/tools', '/out', '/proc', '/sys', '/etc/netns', '/run/netns', '/run/alp-etc', '/usr/local/bin/python3', '/tmp/asterlink-testnode-')
         found = subprocess.run(['find', '/', '-xdev', '-iname', '*asterlink*'], capture_output=True, text=True).stdout.split()
         found += subprocess.run(['find', '/run', '-xdev', '-iname', '*asterlink*'], capture_output=True, text=True).stdout.split()
         found = sorted({p for p in found if not p.startswith(test)})
@@ -477,10 +483,11 @@ class Run(ds.Run):
         left = [p for p in OWNED if Path(p).exists()]
         problems = []
         if connected:
-            problems = ns.diff(self.before_connect, self.topo.snapshot())
+            # The snapshot also lists /var/lib/asterlink; its content is judged by the data rule below, not as network state.
+            problems = [line for line in ns.diff(self.before_connect, self.topo.snapshot()) if not line.startswith('state directory')]
             if self.resolv() != self.resolv_before:
                 problems.append('/etc/resolv.conf differs: %r' % self.resolv()[:200])
-        root = ns.diff(self.root_before, self.root_snapshot())
+        root = self.root_diff()
         state = self.api_state()
         kept = STATE.joinpath('device-id').exists() and self.group()
         data_rule = kept if self.pm.kind == 'deb' else (not STATE.exists() and not self.group())
@@ -516,7 +523,7 @@ class Run(ds.Run):
         left, bookkeeping = self.residue()
         units = systemctl('list-unit-files', 'asterlink*', '--no-legend').stdout.strip()
         record = self.pm.installed()
-        root = ns.diff(self.root_before, self.root_snapshot())
+        root = self.root_diff()
         self.record(label, not left and not units and not self.group() and not record and not root and not STATE.exists(),
                     'after %s: files named asterlink %s; unit files %s; group %s; package record %s; /var/lib/asterlink %s; machine network %s%s' % (
                         how, left or 'none', units or 'none', 'present' if self.group() else 'none', 'present' if record else 'none',
@@ -556,7 +563,7 @@ class Run(ds.Run):
         removed = run('/usr/libexec/asterlink/uninstall.sh')
         unit = self.unit()
         left = [p for p in list(OWNED) + ['/usr/libexec/asterlink'] if Path(p).exists()]
-        root = ns.diff(self.root_before, self.root_snapshot())
+        root = self.root_diff()
         self.record('L5-01.tar_uninstall', removed.returncode == 0 and unit.get('LoadState') == 'not-found' and not left and not root
                     and STATE.joinpath('device-id').exists() and self.group(),
                     'uninstall.sh: exit %d, unit %s, files left %s, machine network %s, data and group kept: %s' % (
