@@ -364,9 +364,16 @@ class Session:
                 self.lines.insert(0, None)
             return {'error': 'session ended'}
         try:
-            return json.loads(line)
+            answer = json.loads(line)
         except ValueError:
-            return {'error': 'bad answer'}
+            answer = None
+        if not isinstance(answer, dict):
+            # Something else in the session wrote to the shared standard output (the bus daemon's activation notes): not an
+            # answer, so it must not shift the answers that follow.
+            with open(self.run.out / ('session-%s.log' % self.label), 'a') as log:
+                log.write('[stdout] %s' % line)
+            return self._next(max(1, deadline - time.time()))
+        return answer
 
     def call(self, command, **body):
         """One command; the helper's own 'timeout' (for wait) is part of the body, the answer is awaited 30 s longer."""
@@ -464,6 +471,7 @@ class Run(cli_suite.Run):
             before, ledger_before = self.status(), self.control('ledger', user='meter')
             s.call('press', id='Connect')
             connected = s.wait('Disconnect', 120)
+            self.wait_state(lambda st: st.get('state') == 'connected', 90)
             whoami = sh('python3', ns.NETSIM, 'get', 'http://%s/whoami' % WEB4, ns=NS_HOST, check=False, timeout=30).stdout.strip()
             live = self.status()
             self.record('L6-05.connect', connected.get('found') and live.get('state') == 'connected' and (live.get('line') or {}).get('name') == names['ordinary']
@@ -472,7 +480,11 @@ class Run(cli_suite.Run):
                         'through the test node)' % (connected.get('found'), live.get('state'), (live.get('line') or {}).get('name'), whoami, ns.HOST4))
             got, sent = self.traffic(12 * MIB, 3 * MIB)
             wait_for(lambda: self.status().get('download_bytes', 0) > before.get('download_bytes', 0) + 8 * MIB, 20, step=1.0)
+            deadline = time.time() + 20
             totals = s.wait('SessionTotals', 20)
+            while time.time() < deadline and '本次已用 0 B' in (totals.get('text') or totals.get('name') or ''):
+                time.sleep(1)
+                totals = s.call('text', id='SessionTotals')
             state_text = s.call('text', id='ConnectionState')
             s.shot('connected')
             tray_live = s.call('tray').get('tray') or {}
@@ -484,14 +496,15 @@ class Run(cli_suite.Run):
                             labels_idle, labels_live, tray_live.get('tooltip')))
             s.call('press', id='Disconnect')
             idle = s.wait('Connect', 90)
-            settled = self.status()
+            _, settled = self.wait_state(lambda st: st.get('state') == 'ready', 90)
             ledger_after = self.control('ledger', user='meter')
             up = settled.get('upload_bytes', 0) - before.get('upload_bytes', 0)
             down = settled.get('download_bytes', 0) - before.get('download_bytes', 0)
             server_up = ledger_after.get('upload_bytes', 0) - ledger_before.get('upload_bytes', 0)
             server_down = ledger_after.get('download_bytes', 0) - ledger_before.get('download_bytes', 0)
             units = ledger_after.get('used_units', 0) - ledger_before.get('used_units', 0)
-            self.record('L6-05.traffic', got.get('ok') and sent.get('ok') and bool(totals.get('found')) and '已连接' in (state_text.get('text') or state_text.get('name') or ''),
+            self.record('L6-05.traffic', got.get('ok') and sent.get('ok') and bool(totals.get('found'))
+                        and '本次已用 0 B' not in (totals.get('text') or totals.get('name') or '') and '已连接' in (state_text.get('text') or state_text.get('name') or ''),
                         'through the tunnel: %s bytes down, %s up; the window showed %r and %r' % (
                             got.get('bytes'), sent.get('bytes'), state_text.get('text') or state_text.get('name'), totals.get('text') or totals.get('name')))
             self.record('L6-05.disconnect_ledger', idle.get('found') and settled.get('state') == 'ready' and up > 0 and down > 0
@@ -519,7 +532,7 @@ class Run(cli_suite.Run):
             self.record('L6-05.tray_show', shown.get('ok') and back.get('found'), 'tray "显示窗口": window back %s' % back.get('found'))
             s.call('tray_click', label='退出')
             exited = wait_for(lambda: not s.call('alive').get('alive', False), 30)
-            after = self.status()
+            _, after = self.wait_state(lambda st: st.get('ok') and not st.get('signed_in'), 60)
             self.record('L6-05.tray_exit', exited and not after.get('signed_in') and after.get('ok'),
                         'tray "退出": the app ended %s; its held session ended with it: the daemon says %s' % (exited, after.get('state')))
         finally:
@@ -536,7 +549,7 @@ class Run(cli_suite.Run):
             self.select_line(s, names['ordinary'])
             s.call('press', id='Connect')
             connected = s.wait('Disconnect', 120)
-            live = self.status()
+            _, live = self.wait_state(lambda st: st.get('state') == 'connected', 90)
             s.call('close')
             asked = s.wait('ConfirmAccept', 20)
             s.shot('close-confirm')
@@ -547,7 +560,7 @@ class Run(cli_suite.Run):
             s.wait('ConfirmAccept', 20)
             s.call('press', id='ConfirmAccept')
             exited = wait_for(lambda: not s.call('alive').get('alive', False), 60)
-            after = self.status()
+            _, after = self.wait_state(lambda st: st.get('ok') and not st.get('signed_in'), 60)
             link = subprocess.run([ns.IP, 'netns', 'exec', NS_HOST, ns.IP, '-o', 'link'], capture_output=True, text=True).stdout
             self.record('L6-05.close_without_tray', connected.get('found') and live.get('state') == 'connected' and asked.get('found') and cancel.get('ok')
                         and kept.get('state') == 'connected' and exited and after.get('ok') and not after.get('signed_in') and 'asterlink0' not in link,

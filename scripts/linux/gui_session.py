@@ -95,7 +95,7 @@ def name_of(node):
 def text_of(node):
     try:
         count = node.get_character_count()
-        return node.get_text(0, count) if count else ''
+        return Atspi.Text.get_text(node, 0, count) if count else ''
     except (GLib.Error, AttributeError, TypeError):
         return ''
 
