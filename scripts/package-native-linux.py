@@ -227,19 +227,33 @@ def test_signing_key(scratch: Path):
     gpg = shutil.which('gpg')
     if not gpg:
         raise RuntimeError('gpg is not installed: the test signing key cannot be made')
-    home = scratch / 'gnupg'
-    home.mkdir(mode=0o700, parents=True)
-    passphrase = secrets.token_hex(16)
-    base = [gpg, '--batch', '--homedir', str(home), '--pinentry-mode', 'loopback', '--passphrase-fd', '0']
-    made = subprocess.run(base + ['--quick-gen-key', 'AsterLink test package signing (CI, not trusted) <packages@test.invalid>',
-                                  'rsa3072', 'sign', '2d'], input=passphrase, capture_output=True, text=True)
-    if made.returncode != 0:
-        raise RuntimeError('gpg key generation failed: %s' % made.stderr[-600:])
-    secret = subprocess.run(base + ['--armor', '--export-secret-keys'], input=passphrase, capture_output=True, text=True, check=True).stdout
-    key_file = scratch / 'rpm-signing-key.asc'
-    key_file.touch(mode=0o600)
-    key_file.write_text(secret)
-    return dict(key_file=str(key_file), passphrase=passphrase, **_public_key(gpg, home))
+    home = _gpg_home()
+    try:
+        passphrase = secrets.token_hex(16)
+        base = [gpg, '--batch', '--homedir', str(home), '--pinentry-mode', 'loopback', '--passphrase-fd', '0']
+        made = subprocess.run(base + ['--quick-gen-key', 'AsterLink test package signing (CI, not trusted) <packages@test.invalid>',
+                                      'rsa3072', 'sign', '2d'], input=passphrase, capture_output=True, text=True)
+        if made.returncode != 0:
+            raise RuntimeError('gpg key generation failed: %s' % made.stderr[-600:])
+        secret = subprocess.run(base + ['--armor', '--export-secret-keys'], input=passphrase, capture_output=True, text=True, check=True).stdout
+        key_file = scratch / 'rpm-signing-key.asc'
+        key_file.touch(mode=0o600)
+        key_file.write_text(secret)
+        return dict(key_file=str(key_file), passphrase=passphrase, **_public_key(gpg, home))
+    finally:
+        _drop_gpg_home(home)
+
+
+def _gpg_home():
+    """A throw-away GNUPGHOME with a short path under /tmp: gpg-agent puts its socket in it, and a deep checkout path
+    exceeds the 108-byte socket limit (the agent then fails to start)."""
+    return Path(tempfile.mkdtemp(prefix='alk-gpg-', dir='/tmp' if Path('/tmp').is_dir() else None))
+
+
+def _drop_gpg_home(home):
+    if shutil.which('gpgconf'):
+        subprocess.run(['gpgconf', '--homedir', str(home), '--kill', 'all'], capture_output=True)
+    shutil.rmtree(home, ignore_errors=True)
 
 
 def _public_key(gpg, home):
@@ -260,13 +274,15 @@ def release_signing_key(scratch: Path):
     gpg = shutil.which('gpg')
     if not gpg:
         raise RuntimeError('gpg is needed to derive the public key of the signing key')
-    home = scratch / 'gnupg'
-    home.mkdir(mode=0o700, parents=True)
-    imported = subprocess.run([gpg, '--batch', '--homedir', str(home), '--pinentry-mode', 'loopback', '--passphrase-fd', '0', '--import', key_file],
-                              input=passphrase, capture_output=True, text=True)
-    if imported.returncode != 0:
-        raise RuntimeError('the signing key could not be read: %s' % imported.stderr[-400:])
-    return dict(key_file=key_file, passphrase=passphrase, **_public_key(gpg, home))
+    home = _gpg_home()
+    try:
+        imported = subprocess.run([gpg, '--batch', '--homedir', str(home), '--pinentry-mode', 'loopback', '--passphrase-fd', '0', '--import', key_file],
+                                  input=passphrase, capture_output=True, text=True)
+        if imported.returncode != 0:
+            raise RuntimeError('the signing key could not be read: %s' % imported.stderr[-400:])
+        return dict(key_file=key_file, passphrase=passphrase, **_public_key(gpg, home))
+    finally:
+        _drop_gpg_home(home)
 
 
 # ---------------------------------------------------------------- private folder

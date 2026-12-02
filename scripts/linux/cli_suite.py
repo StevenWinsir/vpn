@@ -399,7 +399,7 @@ class Run(ds.Run):
             if st.get('state') != 'connected':
                 stopped = True
                 break
-        ok, st = self.wait_state(lambda s: s.get('state') != 'connected', 30)
+        ok, st = self.wait_state(lambda s: s.get('state') not in ('connected', 'stopping', 'connecting'), 30)
         exit_r, refused = self.cli_json('connect')
         exit_t, _, err = self.cli('connect')
         self.record('L4-02.quota', exit_c == 0 and ok and st.get('error_code') == 'quota_exhausted' and exit_r == 5 and refused.get('code') == 'quota_exhausted'
@@ -412,7 +412,7 @@ class Run(ds.Run):
         self.cli_json('use', names['ordinary'])
         exit_c, _ = self.cli_json('connect', timeout=200)
         self.control('expire', user='expire')
-        ok, st = self.wait_state(lambda s: s.get('state') != 'connected', 40)
+        ok, st = self.wait_state(lambda s: s.get('state') not in ('connected', 'stopping', 'connecting'), 40)
         exit_r, refused = self.cli_json('connect')
         self.record('L4-02.expired', exit_c == 0 and ok and st.get('error_code') == 'subscription_expired' and exit_r == 5
                     and refused.get('code') == 'subscription_expired',
