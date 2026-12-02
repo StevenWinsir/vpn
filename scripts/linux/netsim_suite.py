@@ -108,6 +108,8 @@ class Topology:
         self.processes = []
         self.token = os.urandom(16).hex()
         self.node = None
+        # How long the test node lives; the round-5 soak (scripts/linux/soak_linux.py) runs for hours.
+        self.node_seconds = 7200
 
     # -- life cycle ---------------------------------------------------------------------------------------------
     def down(self):
@@ -194,7 +196,7 @@ class Topology:
         start(spawn(NS_OUT, tools / 'asterlink-trafficsink', '--listen', '%s:%d' % (WEB4, SINK_PORT), env=env, log=open(out / 'sink.log', 'w')))
         ready = out / 'node-ready.json'
         ready.unlink(missing_ok=True)
-        node = ('asterlink-testnode', '--listen', OUT4, '--status-listen', '127.0.0.1:0', '--reality-dest', '', '--ready-file', ready, '--max-seconds', '7200')
+        node = ('asterlink-testnode', '--listen', OUT4, '--status-listen', '127.0.0.1:0', '--reality-dest', '', '--ready-file', ready, '--max-seconds', str(self.node_seconds))
         if self.private_etc:
             start(spawn_private_etc(NS_OUT, tools / node[0], *node[1:], log=open(out / 'node.log', 'w')))
         else:

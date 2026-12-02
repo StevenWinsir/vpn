@@ -367,6 +367,7 @@
   - **升级**：重启服务，开启 D3 的机器会自动恢复连接。
   - **卸载**：停止服务，执行 `--recover-network`，删除 NM 片段。
   - **清除数据（purge 或 tar 卸载的完全清理）**：删除 `/var/lib/asterlink`。
+  - （第 5 轮更正）rpm 没有 purge 这一步：`dnf remove`、`zypper remove`、`rpm -e` 同时删除数据和用户组（等同 deb 的 purge）；deb 的 remove 和 tar 的 `uninstall.sh` 保留数据，purge / `--purge` 清除。NM 片段与 networkd 片段都放在发行版目录 `/usr/lib/NetworkManager/conf.d/`、`/usr/lib/systemd/network/`，不放 `/etc`（管理员的同名文件优先，卸载不碰管理员配置）。详见 `docs/linux-release.md`。
   - 各用户目录下的偏好和密钥环条目无法由卸载脚本清理（与 Windows 卸载的边界相同），在指南中说明。
 
 ### 9.3 发布审计（沿用现有守卫）

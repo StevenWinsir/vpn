@@ -407,6 +407,24 @@ def scan_linux():
     for number, line in enumerate(lines, 1):
         for value in re.findall(r'<(?:description|message)>([^<]*)<', line):
             scan_literal(policy, number, value, lines, FORBIDDEN_DESKTOP_EN)
+    # Round 5 (handoff_linux.md 9.3): what the packages show. The package description and rpm summary (apt show, dnf info),
+    # the messages of the maintainer scripts and of the tar installer, and the tar's README, which is read whole.
+    description = 'apps/linux/packaging/nfpm.yaml'
+    lines = text(description).splitlines()
+    for number, line in enumerate(lines, 1):
+        if not line.lstrip().startswith('#') and (CJK.search(line) or line.strip().startswith(('summary:', 'vendor:', 'maintainer:', 'license:'))):
+            scan_literal(description, number, line.strip(), lines, FORBIDDEN_DESKTOP_EN)
+    shell = ['apps/linux/packaging/scripts/%s' % n for n in ('postinstall.sh', 'preremove.sh', 'postremove.sh')]
+    shell += ['apps/linux/packaging/tar/install.sh', 'apps/linux/packaging/tar/uninstall.sh']
+    for path in shell:
+        scan_plain(path, text(path))
+        for number, line in enumerate(text(path).splitlines(), 1):
+            if re.search(r'\b(echo|fail)\b', line) and not line.lstrip().startswith('#'):
+                said = re.sub(r'\$\{?\w+[^}]*\}?|AsterLink|asterlink\w*|journalctl -u|/[\w./-]+|--\w+|sudo|apt|dnf|yum|zypper|systemd|WSL|TUN/TAP|'
+                              r'x86_64|aarch64|Linux', '', line.split('echo', 1)[-1] if 'echo' in line else line.split('fail', 1)[-1])
+                if re.search('[A-Za-z]{4,} [A-Za-z]{4,}', said) and not CJK.search(said):
+                    failures.append('%s:%d  English message %r' % (path, number, line.strip()))
+    scan_plain('apps/linux/packaging/tar/README.txt', text('apps/linux/packaging/tar/README.txt'), every_line=True)
 
 
 WINDOWS_CODE = ['apps/windows/AsterLink.App', 'apps/windows/AsterLink.Shared/Client', 'apps/windows/AsterLink.Shared/Service/ServiceHealth.cs']

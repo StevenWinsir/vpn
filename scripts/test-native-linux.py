@@ -48,6 +48,7 @@ Implemented suites (round 1):
 Exit codes: 0 = PASS, 1 = FAIL, 3 = BLOCKED (a prerequisite is missing, so nothing was proven).
 """
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -68,6 +69,8 @@ sys.path.insert(0, str(ROOT / 'scripts' / 'linux'))
 import netsim_suite  # noqa: E402
 import daemon_suite  # noqa: E402
 import cli_suite  # noqa: E402
+import package_suite  # noqa: E402
+import soak_linux  # noqa: E402
 
 EXIT_PASS, EXIT_FAIL, EXIT_BLOCKED = 0, 1, 3
 results = []
@@ -147,6 +150,15 @@ def run_foundation():
     record('packaging.polkit', bool(action) and '<action id="%s">' % action.group(1) in policy and '<allow_active>yes</allow_active>' in policy
            and '<allow_any>no</allow_any>' in policy and '<allow_inactive>no</allow_inactive>' in policy,
            'action %s: active local session yes, others no' % (action.group(1) if action else 'missing'))
+    # Round 5: one description for deb, rpm and tar.gz; its file list is the one the matrix checks after installing.
+    packager = package_suite.packager()
+    description = packager.render_description(Path('/stage'), '1.0.0', 'amd64', 'https://www.example.invalid', '2026-01-01T00:00:00Z')
+    listed = {dst: mode for _, dst, mode, kind in packager.contents(description) if kind != 'dir'}
+    sources = [src for src, _, _, kind in packager.contents(description) if src and src.startswith(str(LINUX / 'packaging'))]
+    record('packaging.description', listed == package_suite.OWNED and all(Path(s).is_file() for s in sources)
+           and re.fullmatch(r'\d+\.\d+\.\d+', packager.app_version()) is not None,
+           'nfpm.yaml lists %d files with the modes the matrix checks; every packaging source exists; apps/linux/VERSION %s' % (
+               len(listed), packager.app_version()))
     strip = lambda text: [line for line in text.splitlines() if line and not line.startswith('#')]
     macos = (ROOT / 'apps' / 'macos' / '.env.example').read_text()
     record('env.same_keys_as_macos', strip(macos) == strip((LINUX / '.env.example').read_text()), 'public build values identical to macOS')
@@ -589,14 +601,14 @@ def run_systemd_container(args, suite='systemd'):
     """L3-02..L3-05: the systemd suite inside a privileged Ubuntu 24.04 container booted with systemd as PID 1. The container is
     the throw-away machine; the runner's own systemd and network are never touched. Round 4 runs the cli suite the same way, in
     an image that also has PostgreSQL."""
-    label = 'systemd-container' if suite == 'systemd' else 'cli-container'
+    label = {'systemd': 'systemd-container', 'cli': 'cli-container', 'soak': 'soak-container'}[suite]
     if not shutil.which('docker') or not sys.platform.startswith('linux'):
         record(label, False, 'needs a Linux runner with Docker', status='BLOCKED')
         return
     out = Path(args.out or 'artifacts/native-linux/' + label).resolve()
     out.mkdir(parents=True, exist_ok=True)
     try:
-        tools = (daemon_suite if suite == 'systemd' else cli_suite).build_tools(out, host_arch(), linux_native)
+        tools = {'systemd': daemon_suite, 'cli': cli_suite, 'soak': soak_linux}[suite].build_tools(out, host_arch(), linux_native)
     except RuntimeError as error:
         record(label + '.build', False, str(error)[-1500:])
         return
@@ -626,9 +638,11 @@ def run_systemd_container(args, suite='systemd'):
             time.time() - began, state, ' (failed units: %s)' % failed.replace('\n', '; ') if failed else ''))
         if state not in ('running', 'degraded'):
             return
-        script = ('PYTHONDONTWRITEBYTECODE=1 python3 /src/scripts/test-native-linux.py --suite %s --machine container --tools /tools '
-                  '--allow-network-changes --out /out/run --report /out/inner-results.json' % suite)
-        inner = subprocess.run(['docker', 'exec', name, 'bash', '-c', script], capture_output=True, text=True, timeout=3600)
+        extra = ' --soak-seconds %d' % args.soak_seconds if suite == 'soak' else ''
+        script = ('PYTHONDONTWRITEBYTECODE=1 python3 /src/scripts/test-native-linux.py --suite %s --machine container --tools /tools%s '
+                  '--allow-network-changes --out /out/run --report /out/inner-results.json' % (suite, extra))
+        inner = subprocess.run(['docker', 'exec', name, 'bash', '-c', script], capture_output=True, text=True,
+                               timeout=max(3600, args.soak_seconds + 2400) if suite == 'soak' else 3600)
         (out / 'container.log').write_text(inner.stdout + inner.stderr)
         if not import_results(out / 'inner-results.json', suite, 'ubuntu-24.04'):
             record(label + '.suite', False, 'no results (exit %d): %s' % (inner.returncode, (inner.stdout + inner.stderr)[-1500:]))
@@ -728,9 +742,111 @@ def run_selinux_vm(args):
         hand_back_tree(out)
 
 
+# ---------------------------------------------------------------- packages (round 5)
+
+def run_package(args):
+    """L5-02 and the static half of L5-03: a release of both architectures exactly as an operator makes it (the CLI of
+    scripts/package-native-linux.py with a release env file, rpm signed with a throw-away key when gpg is present), then an
+    independent look at what came out: the audit, the private folder, the console sheet, each package's metadata and files."""
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    import release_scrub
+    import download_entry
+    if not shutil.which('go'):
+        record('package.toolchain', False, 'go not found; nothing was built', status='BLOCKED')
+        return
+    out = Path(args.out or tempfile.mkdtemp(prefix='asterlink-linux-package-')).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    env_file = out / 'release.env'
+    example = (LINUX / '.env.example').read_text()
+    env_file.write_text(re.sub(r'(?m)^APP_ENV=.*$', 'APP_ENV=release', example))
+    signing = 'test' if shutil.which('gpg') else 'none'
+    public = out / 'release'
+    private = release_scrub.private_dir(public)
+    for folder in (public, private):
+        shutil.rmtree(folder, ignore_errors=True)
+    began = time.time()
+    made = subprocess.run([sys.executable, str(ROOT / 'scripts' / 'package-native-linux.py'), '--env-file', str(env_file), '--rpm-signing', signing,
+                           '--release-dir', str(public)], capture_output=True, text=True, timeout=3000)
+    (out / 'package.log').write_text(made.stdout + made.stderr)
+    residue = next((line for line in made.stdout.splitlines() if line.startswith('accepted residue')), '')
+    record('L5-02.package_script', made.returncode == 0, 'scripts/package-native-linux.py --env-file <APP_ENV=release> --rpm-signing %s: exit %d '
+           'in %.0f s%s' % (signing, made.returncode, time.time() - began, '' if made.returncode == 0 else '; ' + (made.stdout + made.stderr)[-1500:]))
+    if not public.is_dir():
+        return
+    packager = package_suite.packager()
+    version = packager.app_version()
+    names = [packager.file_name(version, arch, fmt) for arch in linux_native.ARCHES for fmt in packager.FORMATS]
+    info = json.loads((private / 'release-info.json').read_text()) if (private / 'release-info.json').exists() else {}
+    required = ['THIRD_PARTY_LICENSES.txt', 'SOURCE.txt', 'dependencies.cdx.json', 'release-info.json', download_entry.NAME] + \
+        list(info.get('source_archives') or []) + ([info['rpm_public_key']] if info.get('rpm_public_key') else [])
+    problems, accepted = packager.audit(public, private, names, required)
+    record('L5-02.audit', not problems and info.get('channel') == 'release',
+           'independent re-run of the audit over %s: public folder = the six packages and SHA256SUMS; every file, deb control file, maintainer '
+           'script and rpm header inside them scanned with the linux baseline; zero problems; accepted residue: %s' % (
+               ', '.join(names), release_scrub.summary(accepted)) if not problems else '; '.join(problems[:12]))
+    private_names = sorted(p.name for p in private.iterdir())
+    record('L5-02.private', not release_scrub.private_problems(private, required) and info.get('rpm_signing') == signing
+           and len(info.get('packages', [])) == 6 and not info.get('modules_without_license_file'),
+           '%s: %s; rpm signing %s (trusted: %s); %d third-party modules, none without a licence file' % (
+               private.name, private_names, info.get('rpm_signing'), info.get('trusted_rpm_signature'), info.get('third_party_modules', 0)))
+    sheet = (private / download_entry.NAME).read_text(encoding='utf-8') if (private / download_entry.NAME).exists() else ''
+    sheet_ok = all(('SHA-256：%s' % packager.sha256(public / n)) in sheet and ('文件大小（字节）：%d' % (public / n).stat().st_size) in sheet
+                   for n in names if (public / n).exists())
+    record('L5-02.download_entry', sheet_ok and sheet.count('平台：linux') == 6 and all(('格式：%s' % f) in sheet for f in packager.FORMATS),
+           'the console sheet has 6 linux blocks (x64/arm64 x deb/rpm/tar.gz) whose SHA-256 and size equal the files')
+
+    # Each package, opened like the audit does: the same files in all three formats, the declared metadata.
+    for arch in linux_native.ARCHES:
+        deb = release_scrub.deb_parts((public / packager.file_name(version, arch, 'deb')).read_bytes())
+        rpm = release_scrub.rpm_parts((public / packager.file_name(version, arch, 'rpm')).read_bytes())
+        tar_files, _ = release_scrub._tar_files((public / packager.file_name(version, arch, 'tar.gz')).read_bytes())
+        top = packager.file_name(version, arch, 'tar.gz')[:-len('.tar.gz')] + '/'
+        digest = lambda files, cut='': {p[len(cut):]: (m & 0o7777, hashlib.sha256(b).hexdigest()) for p, m, b in files if p.startswith(cut)}
+        deb_files, rpm_files = digest(deb['files']), digest(rpm['files'])
+        tar_payload = digest(tar_files, top + 'files/')
+        tar_payload = {k.lstrip('/'): v for k, v in tar_payload.items()}
+        record('package.same_content_%s' % arch, deb_files == rpm_files == tar_payload and len(deb_files) == 7,
+               '%d files, identical bytes and modes in the deb, the rpm and the tar.gz: %s' % (len(deb_files), sorted(deb_files)))
+        control = deb['control'].get('control', '')
+        header = rpm['header']
+        fields = dict(line.split(': ', 1) for line in control.splitlines() if ': ' in line and not line.startswith(' '))
+        requires = [n for n in header.get(1049, []) if not n.startswith('rpmlib(')]
+        record('package.metadata_%s' % arch, fields.get('Depends') == 'systemd (>= 239)' and 'Recommends' not in fields and requires == ['systemd']
+               and header.get(1050, [''])[0] == '239' and header.get(1007) == 'asterlink' and header.get(1014, '').startswith('Copyright AsterLink')
+               and not header.get(5046) and fields.get('Architecture') == arch and header.get(1022) == packager.MACHINE[arch]
+               and sorted(deb['control']) == ['control', 'md5sums', 'postinst', 'postrm', 'prerm'],
+               'deb Depends %r, Recommends %r; rpm Requires %s >= %s, Recommends %s, License %r, build host %r, arch %s/%s; maintainer scripts %s' % (
+                   fields.get('Depends'), fields.get('Recommends'), requires, header.get(1050, ['?'])[0], header.get(5046) or 'none',
+                   header.get(1014), header.get(1007), fields.get('Architecture'), header.get(1022), sorted(deb['control'])))
+        signature = rpm['signature']
+        signed = 268 in signature or 1002 in signature
+        record('package.rpm_signed_%s' % arch, signed if signing == 'test' else False,
+               'rpm signature header tags %s (%s)' % (sorted(signature), 'RSA header and PGP signatures present' if signed else 'unsigned')
+               if signing == 'test' else 'gpg is not installed here, so the package was not signed; CI signs it', status=None if signing == 'test' else 'BLOCKED')
+        scripts = {p[len(top):]: (m, b) for p, m, b in tar_files if p.startswith(top) and not p.startswith(top + 'files/')}
+        filled = all(b'@ASTERLINK_' not in b for _, b in scripts.values())
+        executable = all(scripts.get(n, (0,))[0] & 0o111 for n in ('install.sh', 'uninstall.sh', 'scripts/postinstall.sh', 'scripts/preremove.sh', 'scripts/postremove.sh'))
+        same_scripts = all(scripts.get('scripts/' + n, (0, b''))[1] == (LINUX / 'packaging' / 'scripts' / n).read_bytes()
+                           for n in ('postinstall.sh', 'preremove.sh', 'postremove.sh'))
+        same_maint = deb['control'].get('postinst', '').encode() == (LINUX / 'packaging' / 'scripts' / 'postinstall.sh').read_bytes() and \
+            header.get(1024, '').strip() == (LINUX / 'packaging' / 'scripts' / 'postinstall.sh').read_text().strip()
+        record('package.tar_layout_%s' % arch, filled and executable and same_scripts and same_maint and 'README.txt' in scripts,
+               'tar.gz: %s; every @...@ field filled, scripts executable, the maintainer scripts byte-identical to the deb postinst and rpm %%post' % sorted(scripts))
+    # The key and its passphrase reach the script through the environment only.
+    source = (ROOT / 'scripts' / 'package-native-linux.py').read_text()
+    options = re.findall(r"add_argument\('(--[\w-]+)'", source)
+    record('package.no_key_on_command_line', not [o for o in options if re.search(r'key|pass|secret', o)] and 'NFPM_RPM_PASSPHRASE' in source,
+           'options %s: none takes a key or a passphrase (ASTERLINK_RPM_SIGNING_KEY and NFPM_RPM_PASSPHRASE come from the environment)' % options)
+    shutil.rmtree(public, ignore_errors=True)  # the evidence is the record and the private folder's metadata, not 100 MB of packages
+    for name in private_names:
+        if name.endswith('.tar.gz'):
+            (private / name).unlink()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--suite', action='append', choices=['foundation', 'core', 'probe', 'netsim', 'dns', 'container', 'systemd',
+    parser.add_argument('--suite', action='append', choices=['foundation', 'core', 'probe', 'netsim', 'dns', 'container', 'systemd', 'package', 'package-matrix', 'package-machine',
+                                                             'soak', 'soak-container',
                                                              'systemd-container', 'selinux-vm', 'cli', 'cli-container'], required=True)
     parser.add_argument('--out', help='output directory for build products / probe reports')
     parser.add_argument('--allow-network-changes', action='store_true', help='probe/netsim/dns: allowed to build throw-away namespaces')
@@ -743,6 +859,7 @@ def main():
     parser.add_argument('--dns', choices=['resolved', 'networkmanager', 'static'], help='dns: the mechanism this container was prepared for')
     parser.add_argument('--container', choices=sorted(CONTAINERS), help='container: which matrix entry')
     parser.add_argument('--machine', choices=['container', 'vm'], default='container', help='systemd: the kind of throw-away machine it runs in')
+    parser.add_argument('--distro', choices=sorted(package_suite.DISTROS), help='package-matrix / package-machine: which distribution')
     args = parser.parse_args()
     for suite in args.suite:
         {'foundation': run_foundation, 'core': lambda: run_core(args), 'probe': lambda: run_probe(args),
@@ -750,8 +867,13 @@ def main():
          'dns': lambda: netsim_suite.run_dns(args, record, linux_native, host_arch),
          'container': lambda: run_container(args), 'systemd': lambda: daemon_suite.run_systemd(args, record),
          'systemd-container': lambda: run_systemd_container(args), 'selinux-vm': lambda: run_selinux_vm(args),
-         'cli': lambda: cli_suite.run_cli(args, record), 'cli-container': lambda: run_systemd_container(args, 'cli')}[suite]()
-        if suite in ('netsim', 'dns', 'container', 'systemd', 'cli') and args.out:
+         'cli': lambda: cli_suite.run_cli(args, record), 'cli-container': lambda: run_systemd_container(args, 'cli'),
+         'package': lambda: run_package(args),
+         'package-matrix': lambda: package_suite.run_matrix(args, record, linux_native, host_arch,
+                                                            lambda path, prefix, image: import_results(path, prefix, image), hand_back_tree),
+         'package-machine': lambda: package_suite.run_machine(args, record),
+         'soak': lambda: soak_linux.run_soak(args, record), 'soak-container': lambda: run_systemd_container(args, 'soak')}[suite]()
+        if suite in ('netsim', 'dns', 'container', 'systemd', 'cli', 'package-machine', 'soak') and args.out:
             hand_back(Path(args.out).resolve())
     if args.report:
         report = Path(args.report)
