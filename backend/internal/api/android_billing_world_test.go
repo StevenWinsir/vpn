@@ -124,6 +124,7 @@ func TestAndroidBillingWorld(t *testing.T) {
 	// Plans round 3 (handoff_plans.md R3-03): a customer on starter (no dedicated line, 2 devices)
 	// with 20 days left upgrades to pro on the website while connected.
 	makeUser("upgrade", "user", 4<<30, 2)
+	makeUser("soak", "user", 64<<30, 4) // Linux round 5 (L5-04): the long run through the installed package
 	{
 		now := time.Now().UTC().Truncate(time.Microsecond)
 		if err := db.Model(&model.Subscription{}).Where("id = ?", subs["upgrade"]).Updates(map[string]any{"plan_id": "starter", "plan_name": "轻量计划",
@@ -277,6 +278,7 @@ func TestAndroidBillingWorld(t *testing.T) {
 			Remaining int64  `json:"remaining_bytes"`
 			Offline   bool   `json:"offline"`
 			Count     int    `json:"count"`
+			Hours     int    `json:"hours"`
 			Password  string `json:"password"`
 			// Candidates: strings a scanner found (journal, process list); token_check says whether any is
 			// a client token this world issued, without a token ever leaving the world.
@@ -310,6 +312,13 @@ func TestAndroidBillingWorld(t *testing.T) {
 				return
 			}
 			l.node = n
+			w.WriteHeader(http.StatusNoContent)
+		case "extend": // Linux round 5 (L5-04): the plan runs this many more hours (a soak outlives the default two)
+			if _, ok := subs[in.User]; !ok || in.Hours <= 0 {
+				http.Error(w, "unknown user or no hours", 400)
+				return
+			}
+			db.Model(&model.Subscription{}).Where("id = ?", subs[in.User]).Update("expires_at", time.Now().Add(time.Duration(in.Hours)*time.Hour).UTC())
 			w.WriteHeader(http.StatusNoContent)
 		case "expire": // the plan ends now
 			db.Model(&model.Subscription{}).Where("id = ?", subs[in.User]).Update("expires_at", time.Now().Add(-time.Second).UTC())
@@ -515,9 +524,14 @@ func TestAndroidBillingWorld(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("android billing world on %s (node-reported line: %v, B04 target resolves: %v)", address, agentNode != nil, agentTargetOK)
+	// The world lives at most an hour unless the caller asks for longer (the Linux soak of round 5 runs for hours).
+	lifetime := 60 * time.Minute
+	if minutes, err := strconv.Atoi(os.Getenv("ASTERLINK_ANDROID_WORLD_MINUTES")); err == nil && minutes > 60 {
+		lifetime = time.Duration(minutes) * time.Minute
+	}
 	select {
 	case <-stop:
-	case <-time.After(60 * time.Minute):
+	case <-time.After(lifetime):
 		t.Fatal("the billing suite never stopped the world")
 	}
 	if agentNode != nil {

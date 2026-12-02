@@ -31,6 +31,9 @@ def shipped_packages(goos):
         return ['./mobile', 'golang.org/x/mobile/bind/java'], '1'
     if goos == 'ios':
         return ['./mobile', 'golang.org/x/mobile/bind/objc'], '1'
+    if goos == 'linux':
+        # The Linux product is the daemon (the Core in-process) and the command line (handoff_linux.md 2.2, round 5).
+        return ['./cmd/asterlinkd', './cmd/asterlink'], '0'
     return ['./cmd/asterlink-core'], '0'
 
 
@@ -91,7 +94,8 @@ def collect(goos='darwin', goarch='arm64'):
         'The proxy core embeds Mihomo (Clash.Meta fork, GNU GPL v3). The corresponding source of the\n'
         'exact build, with the instructions to rebuild it, is described in SOURCE.txt and shipped\n'
         'beside the installer. The other modules below are linked into %s under their own licenses.\n\n'
-        % {'android': 'libgojni.so (the Android Core)', 'ios': 'AsterCore (inside the app and its tunnel extension)'}.get(goos, 'asterlink-core'))
+        % {'android': 'libgojni.so (the Android Core)', 'ios': 'AsterCore (inside the app and its tunnel extension)',
+           'linux': 'asterlinkd and asterlink'}.get(goos, 'asterlink-core'))
     return preface + '\n'.join(sections), missing, len(sections)
 
 

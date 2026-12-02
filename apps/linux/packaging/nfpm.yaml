@@ -1,0 +1,87 @@
+# The ONE package description of the Linux client (handoff_linux.md 9.2, D6-D8, D10): nfpm makes the .deb and the .rpm of
+# each architecture from it, and scripts/package-native-linux.py lays the same files out in the .tar.gz. The fields in
+# dollar-brace form are filled in by that script for every build (version, architecture, staged binaries, the website,
+# the rpm signing key file); nothing else varies between formats except the dependency spelling in overrides.
+#
+# Hard dependency: systemd only (the Go binaries are static). The desktop app and its weak dependencies (deb and rpm
+# Recommends) join in round 7. Every text below is customer-visible and checked by scripts/test-app-copy.py and
+# scripts/release_scrub.py.
+name: asterlink
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: semver
+release: "1"
+section: net
+priority: optional
+maintainer: AsterLink
+vendor: AsterLink
+homepage: ${WEBSITE}
+# D10: the product and its operator, as the terms of service put it (round-5 record).
+license: Copyright AsterLink, see ${WEBSITE}/terms
+mtime: ${MTIME}
+umask: 0o022
+description: |-
+  AsterLink 客户端（服务器与命令行版）
+  包含后台服务 asterlinkd 和命令行 asterlink。安装后后台服务随系统启动，
+  但不会自动登录或连接。运行 asterlink login 登录，asterlink connect 连接。
+
+overrides:
+  deb:
+    depends:
+      - systemd (>= 239)
+  rpm:
+    depends:
+      - systemd >= 239
+
+contents:
+  - dst: /usr/libexec/asterlink
+    type: dir
+    file_info:
+      mode: 0755
+  - src: ${STAGE}/asterlinkd
+    dst: /usr/libexec/asterlink/asterlinkd
+    file_info:
+      mode: 0755
+  - src: ${STAGE}/asterlink
+    dst: /usr/bin/asterlink
+    file_info:
+      mode: 0755
+  - src: ${PACKAGING}/systemd/asterlinkd.service
+    dst: /usr/lib/systemd/system/asterlinkd.service
+    file_info:
+      mode: 0644
+  - src: ${PACKAGING}/polkit/vip.asterlink.daemon.policy
+    dst: /usr/share/polkit-1/actions/vip.asterlink.daemon.policy
+    file_info:
+      mode: 0644
+  - src: ${PACKAGING}/networkmanager/90-asterlink.conf
+    dst: /usr/lib/NetworkManager/conf.d/90-asterlink.conf
+    file_info:
+      mode: 0644
+  - src: ${PACKAGING}/systemd-networkd/10-asterlink.network
+    dst: /usr/lib/systemd/network/10-asterlink.network
+    file_info:
+      mode: 0644
+  - src: ${PACKAGING}/sysusers/asterlink.conf
+    dst: /usr/lib/sysusers.d/asterlink.conf
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: ${PACKAGING}/scripts/postinstall.sh
+  preremove: ${PACKAGING}/scripts/preremove.sh
+  postremove: ${PACKAGING}/scripts/postremove.sh
+
+deb:
+  compression: xz
+
+rpm:
+  summary: AsterLink 客户端（服务器与命令行版）
+  group: Applications/Internet
+  compression: xz
+  packager: AsterLink
+  # A neutral build host: rpm would otherwise record the build machine's name.
+  buildhost: asterlink
+  signature:
+    key_file: ${RPM_KEY_FILE}

@@ -190,6 +190,165 @@ def scan_tree(root: Path, revision=None, prefix=''):
         found[relative] = scan_bytes(path.name, data, revision)
         if path.suffix.lower() in ('.ipa', '.apk', '.aar', '.zip', '.jar') and zipfile.is_zipfile(path):
             found.update(scan_zip(path, revision, relative + '!'))
+        elif linux_package_kind(path.name):
+            found.update(scan_linux_package(path, revision, relative + '!'))
+    return found
+
+
+# ---------------------------------------------------------------- Linux packages (handoff_linux.md 9.3, round 5)
+# A .deb is an ar archive (control and data tarballs), an .rpm a lead, two headers and a compressed cpio payload, the
+# .tar.gz the same files with the install scripts. All three are opened here with the standard library only, so the audit
+# reads what a customer's package manager reads: every installed file, every maintainer script and the package's own
+# metadata (deb control fields; rpm Summary, Description, License, Vendor, build host ...), which are text and must be clean.
+
+def linux_package_kind(name):
+    lower = name.lower()
+    return 'deb' if lower.endswith('.deb') else 'rpm' if lower.endswith('.rpm') else 'tar' if lower.endswith(('.tar.gz', '.tgz')) else None
+
+
+def ar_members(data):
+    """[(name, bytes)] of an ar archive (the deb container)."""
+    if not data.startswith(b'!<arch>\n'):
+        raise ValueError('not an ar archive')
+    members, offset = [], 8
+    while offset + 60 <= len(data):
+        header = data[offset:offset + 60]
+        name = header[:16].decode('ascii').strip().rstrip('/')
+        size = int(header[48:58].decode('ascii').strip())
+        start = offset + 60
+        members.append((name, data[start:start + size]))
+        offset = start + size + (size & 1)
+    return members
+
+
+def _tar_files(data):
+    """[(path, mode, bytes)] of the regular files in a (compressed) tarball, plus [(path, kind)] of everything else."""
+    import io
+    import tarfile
+    files, others = [], []
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        for info in archive.getmembers():
+            path = info.name[2:] if info.name.startswith('./') else info.name
+            if info.isfile():
+                files.append((path, info.mode, archive.extractfile(info).read()))
+            else:
+                others.append((path, 'dir' if info.isdir() else 'link' if (info.issym() or info.islnk()) else 'other'))
+    return files, others
+
+
+def deb_parts(data):
+    """{'control': {name: text}, 'files': [(path, mode, bytes)], 'dirs': [...]} of a .deb."""
+    members = dict(ar_members(data))
+    if members.get('debian-binary', b'').strip() != b'2.0':
+        raise ValueError('not a version 2.0 deb')
+    control = next(v for k, v in members.items() if k.startswith('control.tar'))
+    payload = next(v for k, v in members.items() if k.startswith('data.tar'))
+    control_files, _ = _tar_files(control)
+    files, others = _tar_files(payload)
+    return {'control': {path: body.decode('utf-8', errors='replace') for path, _, body in control_files},
+            'files': files, 'dirs': [p for p, kind in others if kind == 'dir'], 'links': [p for p, kind in others if kind == 'link']}
+
+
+RPM_STRING, RPM_INT32, RPM_BIN, RPM_STRING_ARRAY, RPM_I18NSTRING = 6, 4, 7, 8, 9
+
+
+def _rpm_header(data, offset):
+    """(tags {tag: value}, end offset) of one rpm header structure."""
+    import struct
+    if data[offset:offset + 4] != b'\x8e\xad\xe8\x01':
+        raise ValueError('bad rpm header magic at %d' % offset)
+    count, size = struct.unpack_from('>II', data, offset + 8)
+    index, store = offset + 16, offset + 16 + 16 * count
+    tags = {}
+    for n in range(count):
+        tag, kind, at, items = struct.unpack_from('>IIII', data, index + 16 * n)
+        at += store
+        if kind in (RPM_STRING, RPM_STRING_ARRAY, RPM_I18NSTRING):
+            values = []
+            for _ in range(items if kind != RPM_STRING else 1):
+                end = data.index(b'\0', at)
+                values.append(data[at:end].decode('utf-8', errors='replace'))
+                at = end + 1
+            tags[tag] = values[0] if kind == RPM_STRING else values
+        elif kind == RPM_INT32:
+            tags[tag] = list(struct.unpack_from('>%dI' % items, data, at))
+        elif kind == RPM_BIN:
+            tags[tag] = data[at:at + items]
+    return tags, store + size
+
+
+def _cpio_files(payload):
+    """[(path, mode, bytes)] of the regular files of a newc cpio archive (the rpm payload)."""
+    files, offset = [], 0
+    while offset + 110 <= len(payload):
+        header = payload[offset:offset + 110]
+        if header[:6] not in (b'070701', b'070702'):
+            raise ValueError('bad cpio magic')
+        fields = [int(header[6 + 8 * i:14 + 8 * i], 16) for i in range(13)]
+        mode, size, name_size = fields[1], fields[6], fields[11]
+        name_start = offset + 110
+        name = payload[name_start:name_start + name_size - 1].decode('utf-8', errors='replace')
+        data_start = (name_start + name_size + 3) & ~3
+        if name == 'TRAILER!!!':
+            break
+        path = name[2:] if name.startswith('./') else name.lstrip('/')
+        if mode & 0o170000 == 0o100000:
+            files.append((path, mode & 0o7777, payload[data_start:data_start + size]))
+        offset = (data_start + size + 3) & ~3
+    return files
+
+
+def rpm_parts(data):
+    """{'signature': tags, 'header': tags, 'files': [(path, mode, bytes)]} of an .rpm (format 3, xz or gzip payload)."""
+    import gzip
+    import lzma
+    if data[:4] != b'\xed\xab\xee\xdb':
+        raise ValueError('not an rpm')
+    signature, end = _rpm_header(data, 96)
+    header, end = _rpm_header(data, (end + 7) & ~7)
+    compressor = header.get(1125, 'gzip')
+    payload = data[end:]
+    if compressor in ('xz', 'lzma'):
+        payload = lzma.decompress(payload)
+    elif compressor == 'gzip':
+        payload = gzip.decompress(payload)
+    else:
+        raise ValueError('rpm payload compressor %s is not readable by the audit' % compressor)
+    return {'signature': signature, 'header': header, 'files': _cpio_files(payload)}
+
+
+def rpm_text(header):
+    """Every string of an rpm header (names, summary, description, licence, scripts, file names ...) as one text."""
+    out = []
+    for tag, value in sorted(header.items()):
+        if isinstance(value, str):
+            out.append(value)
+        elif isinstance(value, list) and value and isinstance(value[0], str):
+            out.extend(value)
+    return '\n'.join(out)
+
+
+def scan_linux_package(path: Path, revision=None, prefix=''):
+    """The files and metadata of a .deb, .rpm or .tar.gz: '<package>!<installed path>' for files, '<package>!control/<name>'
+    for deb control files and maintainer scripts, '<package>!(rpm header)' for the rpm's metadata and scriptlets."""
+    found, data, kind = {}, Path(path).read_bytes(), linux_package_kind(Path(path).name)
+    try:
+        if kind == 'deb':
+            parts = deb_parts(data)
+            for name, text in parts['control'].items():
+                found[prefix + 'control/' + name] = ('text', text_hits(text, revision))
+            files = parts['files']
+        elif kind == 'rpm':
+            parts = rpm_parts(data)
+            found[prefix + '(rpm header)'] = ('text', text_hits(rpm_text(parts['header']), revision))
+            files = parts['files']
+        else:
+            files, _ = _tar_files(data)
+    except (ValueError, OSError, EOFError, KeyError, StopIteration) as error:
+        # An unreadable package is a finding, never a silent pass.
+        return {prefix + '(unreadable)': ('text', {'unreadable package: %s' % error: 1})}
+    for name, _, body in files:
+        found[prefix + name] = scan_bytes(name, body, revision)
     return found
 
 
@@ -352,7 +511,92 @@ def self_test(platform='macos'):
                 failures.append('missed: %s' % label)
         if named_leaks(['Payload/AsterLink.app/SOURCE.txt', 'x/asterlink-source-0123abcd.tar.gz']) != ['Payload/AsterLink.app/SOURCE.txt', 'x/asterlink-source-0123abcd.tar.gz']:
             failures.append('private-only names inside a package were not seen')
+        if platform == 'linux':
+            failures += _linux_package_self_test(base / 'packages', rules, revision)
     return failures
+
+
+def _linux_package_self_test(folder: Path, rules, revision):
+    """Round 5: a leak inside a .deb (data file, control field, maintainer script), an .rpm (payload file, Summary) or a
+    .tar.gz is seen; clean ones pass. The packages are made here with the standard library in the real formats."""
+    folder.mkdir(parents=True)
+    failures = []
+    clean_binary = b'\x7fELF\x00code\x00'
+    cases = {
+        'deb': lambda leak: _make_deb(folder / 'a.deb', {'usr/bin/asterlink': clean_binary if leak != 'file' else b'\x00Mihomo\x00'},
+                                      'Package: asterlink\nDescription: AsterLink%s\n' % (' (GNU General Public)' if leak == 'meta' else ''),
+                                      '#!/bin/sh\necho %s\n' % ('clash' if leak == 'script' else 'ok')),
+        'rpm': lambda leak: _make_rpm(folder / 'a.rpm', {'usr/bin/asterlink': clean_binary if leak != 'file' else b'\x00sing-tun\x00'},
+                                      'AsterLink' + (' mihomo' if leak == 'meta' else '')),
+        'tar': lambda leak: _make_tar(folder / 'a.tar.gz', {'AsterLink/files/usr/bin/asterlink': clean_binary if leak != 'file' else b'\x00metacubex\x00',
+                                                            'AsterLink/install.sh': b'#!/bin/sh\n' + (b'# GPL\n' if leak == 'script' else b'')}),
+    }
+    for kind, make in cases.items():
+        for leak in (None, 'file', 'meta', 'script'):
+            if kind == 'rpm' and leak == 'script' or kind == 'tar' and leak == 'meta':
+                continue
+            for old in folder.iterdir():
+                old.unlink()
+            make(leak)
+            problems, _ = judge(scan_tree(folder, revision), rules)
+            if leak is None and problems:
+                failures.append('a clean %s was refused: %s' % (kind, problems))
+            if leak and not problems:
+                failures.append('missed: %s leak inside a %s' % (leak, kind))
+    return failures
+
+
+def _tar_bytes(files, compression='gz'):
+    import io
+    import tarfile
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode='w:' + compression) as archive:
+        for name, body in files.items():
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(body), 0o755
+            archive.addfile(info, io.BytesIO(body))
+    return stream.getvalue()
+
+
+def _make_tar(path, files):
+    path.write_bytes(_tar_bytes(files))
+
+
+def _make_deb(path, files, control, postinst):
+    members = [('debian-binary', b'2.0\n'),
+               ('control.tar.gz', _tar_bytes({'./control': control.encode(), './postinst': postinst.encode()})),
+               ('data.tar.xz', _tar_bytes({'./' + k: v for k, v in files.items()}, 'xz'))]
+    out = bytearray(b'!<arch>\n')
+    for name, body in members:
+        out += ('%-16s%-12d%-6d%-6d%-8s%-10d`\n' % (name, 0, 0, 0, '100644', len(body))).encode()
+        out += body + (b'\n' if len(body) & 1 else b'')
+    path.write_bytes(bytes(out))
+
+
+def _make_rpm(path, files, summary):
+    """A minimal format-3 rpm: lead, an empty signature header, a header with NAME and SUMMARY, an xz newc payload."""
+    import lzma
+    import struct
+
+    def header(entries):
+        index, store = b'', b''
+        for tag, value in entries:
+            index += struct.pack('>IIII', tag, RPM_STRING, len(store), 1)
+            store += value.encode() + b'\0'
+        return b'\x8e\xad\xe8\x01\0\0\0\0' + struct.pack('>II', len(entries), len(store)) + index + store
+
+    cpio = b''
+    for n, (name, body) in enumerate(list(files.items()) + [('TRAILER!!!', b'')]):
+        name_bytes = (('./' + name) if name != 'TRAILER!!!' else name).encode() + b'\0'
+        mode = 0o100755 if name != 'TRAILER!!!' else 0
+        fields = [n + 1, mode, 0, 0, 1, 0, len(body), 0, 0, 0, 0, len(name_bytes), 0]
+        record = b'070701' + b''.join(b'%08X' % f for f in fields) + name_bytes
+        record += b'\0' * (-len(record) % 4) + body
+        cpio += record + b'\0' * (-len(record) % 4)
+    signature = header([])
+    lead = b'\xed\xab\xee\xdb' + b'\0' * 92
+    main = header([(1000, 'asterlink'), (1004, summary), (1125, 'xz')])
+    path.write_bytes(lead + signature + b'\0' * (-len(signature) % 8) + main + lzma.compress(cpio))
 
 
 def _zip(path, name, text):

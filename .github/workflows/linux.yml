@@ -13,6 +13,10 @@ name: Linux client CI
 # Round 4 adds the command line asterlink and the complete server loop with billing: in the same kind of systemd container,
 # against the REAL backend (the billing world of backend/internal/api on a private PostgreSQL) and the controlled node of the
 # topology, plus asterlink-billtest on Linux (docs/linux-cli.md).
+# Round 5 adds the packages (docs/linux-release.md): the release script builds deb, rpm and tar.gz for both architectures with
+# the pinned nfpm, signs the rpm with a throw-away key and audits everything (L5-02); each package is installed, upgraded,
+# removed and purged inside a throw-away systemd container of every supported distribution (L5-01, L5-03); a soak runs the
+# installed package against the real backend (L5-04: 10 minutes on pull requests, the hours given when started by hand).
 
 on:
   pull_request:
@@ -28,6 +32,10 @@ on:
       - 'scripts/linux/**'
       - 'scripts/release_scrub.py'
       - 'scripts/release-scrub-baseline.json'
+      - 'scripts/package-native-linux.py'
+      - 'scripts/collect_licenses.py'
+      - 'scripts/download_entry.py'
+      - 'scripts/windows_release.py'
       - 'apps/macos/.env.example'
       - 'apps/windows/global.json'
       - 'backend/internal/api/android_billing_world_test.go'
@@ -48,6 +56,10 @@ on:
       - 'scripts/linux/**'
       - 'scripts/release_scrub.py'
       - 'scripts/release-scrub-baseline.json'
+      - 'scripts/package-native-linux.py'
+      - 'scripts/collect_licenses.py'
+      - 'scripts/download_entry.py'
+      - 'scripts/windows_release.py'
       - 'apps/macos/.env.example'
       - 'apps/windows/global.json'
       - 'backend/internal/api/android_billing_world_test.go'
@@ -55,6 +67,11 @@ on:
       - 'scripts/test-app-copy.py'
       - '.github/workflows/linux.yml'
   workflow_dispatch:
+    inputs:
+      soak_hours:
+        description: 'Soak length in hours for the installed package (L5-04); 0 = the 10-minute pull-request soak. At most 5.'
+        required: false
+        default: '0'
 
 permissions:
   contents: read
@@ -280,6 +297,117 @@ jobs:
             artifacts/native-linux/cli/**/*.json
             artifacts/native-linux/cli/**/*.log
             artifacts/native-linux/cli/**/*.txt
+          if-no-files-found: warn
+
+  package:
+    name: Linux release packages deb, rpm, tar.gz for amd64 and arm64, signed rpm, release audit (L5-02)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Prepare the hash-locked Mihomo lifecycle patch
+        run: python3 scripts/prepare_mihomo.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: native/core/go.sum
+      - name: Foundation and package suites (release env, rpm signed with a throw-away key, independent re-audit)
+        run: python3 scripts/test-native-linux.py --suite foundation --suite package --out artifacts/native-linux/package --report artifacts/native-linux/package-results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-package
+          path: |
+            artifacts/native-linux/package-results.json
+            artifacts/native-linux/package/package.log
+            artifacts/native-linux/package/release-private/release-info.json
+            artifacts/native-linux/package/release-private/download-entry.txt
+            artifacts/native-linux/package/release-private/SHA256SUMS
+          if-no-files-found: warn
+
+  package-matrix:
+    name: Linux packages on ${{ matrix.distro }} (${{ matrix.runner }}, throw-away systemd container)
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: ['ubuntu-22.04', 'ubuntu-24.04', 'debian-12', 'debian-13', 'rocky-8', 'rocky-9', 'alma-8', 'alma-9', 'fedora', 'opensuse-leap-16']
+        runner: ['ubuntu-24.04']
+        include:
+          - distro: 'ubuntu-24.04'
+            runner: 'ubuntu-24.04-arm'
+          - distro: 'rocky-9'
+            runner: 'ubuntu-24.04-arm'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Prepare the hash-locked Mihomo lifecycle patch
+        run: python3 scripts/prepare_mihomo.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: native/core/go.sum
+      - name: Download modules as the runner user
+        working-directory: native/core
+        run: go mod download
+      - name: Install, preflight, connect at start, upgrade, remove, purge, reinstall, tar.gz flow (L5-01, L5-03)
+        run: sudo -E env "PATH=$PATH" python3 scripts/test-native-linux.py --suite package-matrix --distro ${{ matrix.distro }} --out artifacts/native-linux/package-${{ matrix.distro }}-${{ matrix.runner }} --report artifacts/native-linux/package-${{ matrix.distro }}-${{ matrix.runner }}-results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-package-${{ matrix.distro }}-${{ matrix.runner }}
+          path: |
+            artifacts/native-linux/package-${{ matrix.distro }}-${{ matrix.runner }}-results.json
+            artifacts/native-linux/package-${{ matrix.distro }}-${{ matrix.runner }}/**/*.json
+            artifacts/native-linux/package-${{ matrix.distro }}-${{ matrix.runner }}/**/*.log
+            artifacts/native-linux/package-${{ matrix.distro }}-${{ matrix.runner }}/**/*.txt
+          if-no-files-found: warn
+
+  soak:
+    name: Linux installed package soak against the real backend (L5-04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' && inputs.soak_hours != '' && inputs.soak_hours != '0') && 355 || 50 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Prepare the hash-locked Mihomo lifecycle patch
+        run: python3 scripts/prepare_mihomo.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: |
+            native/core/go.sum
+            backend/go.sum
+      - name: Download modules as the runner user
+        run: |
+          (cd native/core && go mod download)
+          (cd backend && go mod download)
+      - name: Connected through the installed package, sampled every minute (throughput, exact ledger, no leak, memory)
+        env:
+          SOAK_HOURS: ${{ inputs.soak_hours }}
+        run: |
+          hours="${SOAK_HOURS:-0}"
+          case "$hours" in ''|*[!0-9]*) echo "soak_hours must be a whole number" >&2; exit 2 ;; esac
+          if [ "$hours" -gt 5 ]; then echo "soak_hours is at most 5 (a hosted job ends after 6 hours)" >&2; exit 2; fi
+          seconds=$((hours * 3600))
+          if [ "$seconds" -eq 0 ]; then seconds=600; fi
+          echo "soak of $seconds seconds"
+          sudo -E env "PATH=$PATH" python3 scripts/test-native-linux.py --suite soak-container --soak-seconds "$seconds" --out artifacts/native-linux/soak --report artifacts/native-linux/soak-results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-soak
+          path: |
+            artifacts/native-linux/soak-results.json
+            artifacts/native-linux/soak/**/*.json
+            artifacts/native-linux/soak/**/*.jsonl
+            artifacts/native-linux/soak/**/*.log
+            artifacts/native-linux/soak/**/*.txt
           if-no-files-found: warn
 
   selinux:

@@ -56,7 +56,7 @@ for key, label in download_entry.FIELDS:
     check(('label="%s"' % label) in form, 'the console form has the field %s' % label)
 
 for script in ('package-native-android.py', 'package-native-windows.py', 'package-native-macos.py',
-               'package-native-ios.py', 'ios/resign-ipa.py'):
+               'package-native-ios.py', 'ios/resign-ipa.py', 'package-native-linux.py'):
     source = (ROOT / 'scripts' / script).read_text(encoding='utf-8')
     check('download_entry.write(' in source, '%s writes the entry sheet' % script)
     check(not re.search(r"(ANDROID_APK|IOS_IPA|IOS_MANIFEST|_SOURCE_URL)\w*=", source) and 'website-env.txt' not in source,

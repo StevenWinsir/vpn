@@ -120,7 +120,7 @@ class Run(ds.Run):
                    ASTERLINK_ANDROID_TESTNODE=str(self.out / 'node-ready.json'), ASTERLINK_ANDROID_NODE_HOST=OUT4,
                    ASTERLINK_ANDROID_SINK='http://%s:%d' % (WEB4, SINK_PORT), ASTERLINK_ANDROID_SINK_TOKEN=self.topo.token)
         command = [ns.IP, 'netns', 'exec', NS_HOST, str(self.tools / 'backend-world.test'), '-test.run', '^TestAndroidBillingWorld$', '-test.v',
-                   '-test.count=1', '-test.timeout=85m']
+                   '-test.count=1', '-test.timeout=%s' % getattr(self, 'world_timeout', '85m')]
         process = subprocess.Popen(command, cwd=ROOT / 'backend' / 'internal' / 'api', env=env, stdout=open(self.out / 'world.log', 'w'),
                                    stderr=subprocess.STDOUT)
         self.processes.append(process)
@@ -399,7 +399,7 @@ class Run(ds.Run):
             if st.get('state') != 'connected':
                 stopped = True
                 break
-        ok, st = self.wait_state(lambda s: s.get('state') != 'connected', 30)
+        ok, st = self.wait_state(lambda s: s.get('state') not in ('connected', 'stopping', 'connecting'), 30)
         exit_r, refused = self.cli_json('connect')
         exit_t, _, err = self.cli('connect')
         self.record('L4-02.quota', exit_c == 0 and ok and st.get('error_code') == 'quota_exhausted' and exit_r == 5 and refused.get('code') == 'quota_exhausted'
@@ -412,7 +412,7 @@ class Run(ds.Run):
         self.cli_json('use', names['ordinary'])
         exit_c, _ = self.cli_json('connect', timeout=200)
         self.control('expire', user='expire')
-        ok, st = self.wait_state(lambda s: s.get('state') != 'connected', 40)
+        ok, st = self.wait_state(lambda s: s.get('state') not in ('connected', 'stopping', 'connecting'), 40)
         exit_r, refused = self.cli_json('connect')
         self.record('L4-02.expired', exit_c == 0 and ok and st.get('error_code') == 'subscription_expired' and exit_r == 5
                     and refused.get('code') == 'subscription_expired',
