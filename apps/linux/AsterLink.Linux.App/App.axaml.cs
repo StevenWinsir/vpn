@@ -166,6 +166,7 @@ public partial class App : Application
             height = Math.Round(window.Bounds.Height),
             theme = ActualThemeVariant.ToString().ToLowerInvariant(),
             tray_available = model.TrayAvailable,
+            keyring_available = model.KeyringAvailable,
             remember_enabled = model.RememberEnabled,
             remember_unavailable = model.RememberUnavailableText,
             daemon = model.Daemon.Health.ToString(),

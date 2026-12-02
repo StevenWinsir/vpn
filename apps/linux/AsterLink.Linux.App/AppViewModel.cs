@@ -292,6 +292,8 @@ public sealed class AppViewModel : INotifyPropertyChanged
     }
 
     public bool RememberEnabled => LoginEnabled && vault.Available;
+    /// <summary>Whether a Secret Service answered at start (reported by the self-test; the checkbox also needs a ready daemon).</summary>
+    public bool KeyringAvailable => vault.Available;
     public string RememberUnavailableText => vault.Available ? "" : vault.Reason;
     public bool HasRememberUnavailable => RememberUnavailableText.Length > 0;
 
