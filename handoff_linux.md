@@ -717,3 +717,35 @@
   - Ubuntu 22.04（systemd 249）、Rocky 8（239）没有 systemd-creds，记住的账号以 `file` 方式保存；第 5 轮发行版矩阵应在这些系统上看到状态显示“已开启（仅 root 可读）”。
   - `scripts/linux/cli_suite.py` 的后端世界、PostgreSQL 容器镜像和拓扑可直接复用于第 5 轮的升级/卸载验收。
 
+
+### 第 5 轮记录（2026-12-01 至 2026-12-02）
+
+- **分支和 PR**：`worktree-linux-round5-packaging`（worktree `.claude/worktrees/linux-round5`，基于 main `63e3d0f`），PR #128。证据取自 PR 头 `7d8b355` 的 Linux 运行 46806966169（29 个 Linux 任务全部为绿；PR 全部 48 项检查通过）的产物 linux-package、linux-package-<发行版>-<runner>（12 份）、linux-soak、linux-cli。
+- **做了什么**：
+  - `apps/linux/VERSION`（1.0.0，D11）；`apps/linux/packaging/nfpm.yaml`：一份描述生成 deb 和 rpm（x64、arm64），tar.gz 用同一文件清单；`packaging/scripts/` 三种格式共用的维护脚本；`packaging/tar/` 的 install.sh、uninstall.sh、README.txt；sysusers 声明用户组 `asterlink`。
+  - `scripts/package-native-linux.py`：构建两个架构 → 六个包 → rpm GPG 签名（`none`/`test`/`key`；正式密钥与口令只从环境变量 `ASTERLINK_RPM_SIGNING_KEY`、`NFPM_RPM_PASSPHRASE` 读取，没有任何命令行选项接受它们，密钥文件在仓库内时拒绝）→ 私有目录（许可证、源码说明与归档、CycloneDX、release-info、录入单、公钥）→ 审计。nfpm 2.49.0 按锁文件 sha256 校验后使用（锁文件补充了 darwin 两个下载，供 Mac 本地打包）。
+  - `release_scrub.py` 只用标准库打开 .deb（ar）、.rpm（签名头、头部、xz/gzip cpio）、.tar.gz，`--self-test` 在三种包里各埋一次泄漏；`test-app-copy.py` 扫描 nfpm 中文描述与元数据、维护脚本与 tar 脚本提示（必须中文）和 README；`test-download-entry.py` 纳入 Linux 打包脚本；`collect_licenses.py` 的 Linux 范围为 asterlinkd 与 asterlink。
+  - 测试：`scripts/linux/package_suite.py`（`--suite package-matrix`，每个发行版一台以 systemd 为 PID 1 的一次性特权容器，0.9.0 → 0.9.1 两版测试包）、`scripts/linux/soak_linux.py`（`--suite soak-container`，已安装的 deb 对接真实后端世界）、`test-native-linux.py --suite package`（按运营者方式出包并独立复审）；foundation 套件新增 `packaging.description`（描述的文件清单与权限即矩阵检查的清单）。后端测试世界新增 `soak` 用户和 `extend` 控制、世界寿命可由 `ASTERLINK_ANDROID_WORLD_MINUTES` 延长（仅测试代码）；拓扑测试节点寿命可调。
+  - `linux.yml` 新增任务 `package`、`package-matrix`（x64 10 个发行版 + arm64 上 Ubuntu 24.04 与 Rocky 9）、`soak`（PR 上 10 分钟；手动触发时输入 `soak_hours`，最多 5）。设计与用法见 `docs/linux-release.md`。
+- **验收**（CI 替代测试；真机项一律 BLOCKED（无实机））：
+  - L5-01 PASS（CI 容器矩阵，12 个任务全部通过）：Ubuntu 22.04（systemd 249）、24.04（255，x64 与 arm64）、Debian 12（252）、13（257）、Rocky 8（239）、Rocky 9（252，x64 与 arm64）、Alma 8（239）、Alma 9（252）、Fedora 45（262）、openSUSE Leap 16.0（257）。每台：安装后服务 enabled/running、7 个文件路径与权限正确且属 root、用户组存在、`asterlink diagnose` 退出 0 且各项 ok；`login --remember`、选线、连接、开启开机自动连接后经节点出网（网站看到 203.0.113.80）；升级到 0.9.1 后服务重启（新 PID），命令行与守护进程都是 0.9.1，守护进程自己登录 1 次并重新连接；连接中卸载：网络与 /etc/resolv.conf 等于连接前、租约释放并登出、deb 保留数据与用户组而 rpm 一并删除；deb 卸载后再安装按首次安装处理（重新启用并启动）；purge / rpm 卸载后没有名为 asterlink 的文件、单元、用户组或包记录，`/var/lib/asterlink` 不存在，本机网络不变（Ubuntu 22.04 另有 systemd 运行期记录 `/run/systemd/propagate/asterlinkd.service`，重启即无，不属于包）；tar.gz：在没有 systemd 作 PID 1 的同一镜像中拒绝并说明“需要 systemd”，已有 deb/rpm 时拒绝并指向对应工具，安装、预检、升级（提示“已更新到 0.9.1”）、卸载保留数据、`--purge` 清除全部通过。rpm 签名：导入公钥前 `rpm -K` 为 SIGNATURES NOT OK，导入后 OK（6 个 rpm 发行版）。Rocky 8、Alma 8 的 systemd 239 没有 `NetworkNamespacePath=`，CI 无法把守护进程放进测试拓扑，这两个发行版只验证安装、预检、升级、卸载与清除，不验证开机自动连接（其余 10 个任务验证了）。真机全新安装 BLOCKED（无实机），补测 R-07；真机重启后自动连接见 R-05。
+  - L5-02 PASS（CI `package` 任务）：按运营者方式（`APP_ENV=release` 的 env 文件、`--rpm-signing test`）193 秒出六个包：x64 deb 15,980,378、rpm 15,988,836、tar.gz 18,428,647 字节；arm64 deb 13,595,948、rpm 13,603,384、tar.gz 16,549,785 字节。独立复审零问题，接受的残留只有 asterlinkd 内 D16 基线所列的包路径；私有目录完整（含 `RPM-GPG-KEY-asterlink-test.asc`，108 个第三方模块均有许可证文件）；录入单 6 条，SHA-256 与大小等于文件；三种包的 7 个文件逐字节相同、权限相同；deb `Depends: systemd (>= 239)`、无 Recommends，rpm `Requires: systemd >= 239`、无弱依赖、License 为 D10 文本、构建主机 `asterlink`；rpm 签名头含 RSA（268）与 PGP（1002）；tar 脚本 `@...@` 全部填入且与 deb postinst、rpm %post 逐字节相同。正式签名：用户尚未提供密钥（U-82），正式包签名记为 BLOCKED，本轮用一次性测试密钥（指纹 1771AD62…0423，`trusted_rpm_signature: false`）验证流程。
+  - L5-03 PASS（CI 矩阵）：apt `--no-install-recommends`、dnf `install_weak_deps=False`、zypper `--no-recommends` 安装时，已安装包集合只多出 `asterlink`；包声明的依赖只有 systemd，没有任何桌面库或字体。（GUI 的弱依赖在第 7 轮加入，届时本项重测。）
+  - L5-04：CI 的 10 分钟浸泡 PASS（PR 上的 `soak` 任务）：已安装的 0.9.0 deb、真实后端世界与 PostgreSQL 16；10 个样本全部已连接、同一守护进程（systemd 重启 0 次）；每分钟 4 MiB 下行 + 1 MiB 上行均完成；账本从不回退、没有连续 3 个样本不动，断开后命令行 +10,491,109 上 / +41,947,520 下，与后端账本完全相同，计 52,438,629,000 单位 =（上+下）×1000；局域网解析器 0 次查询、没有绕过节点的请求、SSH 类会话保持（600 行）、断开后网络等于连接前；内存中位数 37,722 → 41,856 KiB（+11 %），打开文件 14–15。约 5 小时的完整浸泡在合并后于 main 上手动触发（`soak_hours=5`），结果记入下一条记录。真机 24 小时 BLOCKED（无实机），补测 R-07。
+  - 其他：`cli` 套件 64/64、构建与 core 套件、防火墙 / DNS 矩阵、systemd 容器、SELinux 虚拟机全部通过；本地（Mac，无 gpg/docker）foundation + package 套件通过，rpm 签名一项在本地为 BLOCKED（CI 已签名并通过）。
+- **偏离计划的地方**（正文已改的在括号里注明）：
+  - rpm 没有 purge：`dnf remove`、`zypper remove`、`rpm -e` 同时删除数据和用户组；deb 的 remove 与 tar 的 `uninstall.sh` 保留数据（第 9.2 节已更正）。
+  - NM 与 networkd 片段放在 `/usr/lib/NetworkManager/conf.d/`、`/usr/lib/systemd/network/`，不放 `/etc`（第 9.2 节已更正）。
+  - deb 卸载后 dpkg 再安装时仍传旧版本号，维护脚本用卸载时写下的标记 `/var/lib/asterlink/.package-removed` 识别为首次安装。
+  - 设备 ID 不由安装脚本生成，由守护进程首次启动时创建（第 3 轮已如此）。
+  - 维护者、供应商、打包者都写 `AsterLink`，不写邮箱（待用户确认是否提供对外邮箱）。
+- **CI 发现并已修复的问题**（都在测试或流程侧，不是产品问题）：
+  - 矩阵 runner 的检出路径很深，GNUPGHOME 放在其中时 gpg-agent 的套接字路径超过 108 字节、无法启动，一次性密钥生成失败；改为 `/tmp` 下的短目录并在用完后结束 agent（正式密钥的导入同样处理）。
+  - 第 4 轮 L4-02 的额度与到期检查在状态仍为 `stopping` 时读取，偶发失败；改为等状态稳定。
+  - 卸载与清除检查把快照中的 `/var/lib/asterlink` 列表当作网络变化，并把测试节点在 `/tmp` 的文件当作残留；改为由各格式的数据规则判断该目录，残留扫描排除测试拓扑自己的文件。
+- **建议与待确认**：
+  - Rocky / AlmaLinux 10 已发布，建议加入第 3 节的支持范围，矩阵加两行即可。
+  - U-82：提供正式 rpm 签名密钥与网站公钥位置后，用 `--rpm-signing key` 出包即可，流程已验证。
+- **下一轮注意事项**：
+  - 第 6 轮 GUI 不改本轮的包；第 7 轮把 GUI 文件、desktop 文件、图标和弱依赖加进 `nfpm.yaml`（`package_suite.OWNED` 与 foundation 的 `packaging.description` 同步），并重测 L5-03（届时“不装推荐依赖”时仍不得拉入 X11 或字体）。
+  - 发布审计的 linux 基线目前只接受 asterlinkd 内的包路径；GUI 加入后按 D16 评估是否需要新条目。
