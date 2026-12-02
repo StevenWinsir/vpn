@@ -133,7 +133,9 @@ class Run(ds.Run):
         return True
 
     def control(self, action, **body):
-        out = sh('python3', ns.NETSIM, 'post', WORLD + action, '--data', json.dumps(body), ns=NS_HOST, check=False, timeout=90).stdout
+        # The body goes on standard input: the 'password' control carries a test password, and L4-05 scans every process's
+        # arguments for it (the first run on main caught this helper when the body was still an argument).
+        out = sh('python3', ns.NETSIM, 'post', WORLD + action, '--data', '-', ns=NS_HOST, check=False, timeout=90, input=json.dumps(body)).stdout
         try:
             return json.loads(out)
         except ValueError:
@@ -220,13 +222,20 @@ class Run(ds.Run):
                         continue
                     for secret in list(self.secrets):
                         if secret and secret in data:
-                            self.scan_hits.append('%s of pid %s (%s)' % (part, proc.name, data.split('\x00')[0][:60]))
+                            # Which process, with every secret masked, so the report names the culprit without repeating it.
+                            shown = ' '.join(data.split('\x00')[:4])
+                            for s in self.secrets:
+                                shown = shown.replace(s, '<secret>') if s else shown
+                            self.scan_hits.append('%s of pid %s (%s)' % (part, proc.name, shown[:160]))
                     self.candidates.update(shape.findall(data))
             ps = subprocess.run(['ps', '-eo', 'args'], capture_output=True, text=True).stdout
             ps = '\n'.join(line for line in ps.splitlines() if 'asterlink-billtest' not in line)
             for secret in list(self.secrets):
                 if secret and secret in ps:
-                    self.scan_hits.append('ps output')
+                    line = next((l for l in ps.splitlines() if secret in l), '')
+                    for s in self.secrets:
+                        line = line.replace(s, '<secret>') if s else line
+                    self.scan_hits.append('ps output (%s)' % line[:160])
             samples += 1
             self.samples = samples
             time.sleep(0.2)
