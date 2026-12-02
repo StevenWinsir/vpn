@@ -1,0 +1,70 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:AsterLink.Linux.App"
+        xmlns:views="using:AsterLink.Linux.App.Views"
+        xmlns:ui="using:AsterLink.Linux.App.Controls"
+        x:Class="AsterLink.Linux.App.MainWindow"
+        x:DataType="app:AppViewModel"
+        Icon="avares://AsterLink/Assets/AsterLink.png"
+        Title="AsterLink" Width="1000" Height="680" MinWidth="820" MinHeight="560"
+        WindowStartupLocation="CenterScreen">
+    <!-- System window decorations (8.2): the window manager draws the title bar, never the app. -->
+    <Panel>
+        <!-- Entry state: the brand column and the sign-in card (with the background service card when needed). -->
+        <views:LoginView IsVisible="{Binding ShowLogin}" />
+
+        <!-- Signed in: sidebar (brand, three pages, status) and the page. -->
+        <Grid ColumnDefinitions="224,*" IsVisible="{Binding IsSignedIn}">
+            <Border Name="Sidebar" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="0,0,1,0">
+                <DockPanel Margin="14,20,14,18" LastChildFill="False">
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8,0,0,26" Spacing="12">
+                        <ui:BrandMark Width="30" Height="30" />
+                        <TextBlock Text="AsterLink" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                    </StackPanel>
+                    <RadioButton DockPanel.Dock="Top" Classes="nav" Content="连接" GroupName="nav" Tag="{StaticResource IconPower}"
+                                 IsChecked="{Binding PageConnect}" AutomationProperties.AutomationId="NavConnect" />
+                    <RadioButton DockPanel.Dock="Top" Classes="nav" Content="线路" GroupName="nav" Tag="{StaticResource IconWorld}"
+                                 IsChecked="{Binding PageNodes}" AutomationProperties.AutomationId="NavNodes" />
+                    <RadioButton DockPanel.Dock="Top" Classes="nav" Content="账户" GroupName="nav" Tag="{StaticResource IconUserCircle}"
+                                 IsChecked="{Binding PageSettings}" AutomationProperties.AutomationId="NavSettings" />
+
+                    <StackPanel DockPanel.Dock="Bottom" Margin="4,0,4,0">
+                        <!-- Status pill: dot + words, never colour alone. -->
+                        <Border CornerRadius="14" Padding="10,6" HorizontalAlignment="Left" Background="{Binding SidebarStatusBackground}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Ellipse Width="8" Height="8" Fill="{Binding SidebarStatusBrush}" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding SidebarStatus}" FontSize="13" FontWeight="SemiBold" TextWrapping="NoWrap"
+                                           Foreground="{Binding SidebarStatusBrush}" AutomationProperties.AutomationId="SidebarStatus" />
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Classes="caption" Text="{Binding UserEmail}" Margin="2,10,0,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                                   ToolTip.Tip="{Binding UserEmail}" />
+                        <Border Classes="pill" Margin="0,6,0,0" IsVisible="{Binding IsAdmin}">
+                            <TextBlock Text="管理员账号" />
+                        </Border>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <ScrollViewer Name="PageScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                          Background="{DynamicResource BackgroundBrush}">
+                <StackPanel Margin="32,26,32,32" MaxWidth="920">
+                    <Grid Margin="0,0,0,20">
+                        <StackPanel>
+                            <TextBlock Classes="page-title" Text="{Binding PageTitle}" AutomationProperties.AutomationId="PageTitle" />
+                            <TextBlock Classes="page-subtitle" Text="{Binding PageSubtitle}" IsVisible="{Binding HasPageSubtitle}" />
+                        </StackPanel>
+                        <Button Classes="ghost" Command="{Binding RefreshCommand}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                IsVisible="{Binding PageNodes}" AutomationProperties.AutomationId="RefreshNodes" AutomationProperties.Name="刷新">
+                            <ui:Labeled Icon="{StaticResource IconRefresh}" Text="刷新" />
+                        </Button>
+                    </Grid>
+                    <ui:NoticeBar Text="{Binding Banner}" Kind="warning" Margin="0,0,0,16" AutomationProperties.AutomationId="Banner" />
+                    <views:ConnectView IsVisible="{Binding PageConnect}" />
+                    <views:LinesView IsVisible="{Binding PageNodes}" />
+                    <views:AccountView IsVisible="{Binding PageSettings}" />
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Panel>
+</Window>

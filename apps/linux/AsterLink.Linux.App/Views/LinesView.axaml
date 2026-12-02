@@ -1,0 +1,102 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="using:AsterLink.Linux.App"
+             xmlns:client="using:AsterLink.Shared.Client"
+             xmlns:ui="using:AsterLink.Linux.App.Controls"
+             x:Class="AsterLink.Linux.App.Views.LinesView"
+             x:DataType="app:AppViewModel">
+    <!-- Lines: search, line type, and the list grouped by region (server order kept inside each region). -->
+    <StackPanel>
+        <!-- The search box takes the free width up to 420 (a near-zero star column absorbs the rest), the filter keeps its own. -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MinWidth="220" MaxWidth="420" />
+                <ColumnDefinition Width="0.001*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Panel>
+                <TextBox Name="SearchBox" Text="{Binding Search}" MaxLength="64" Padding="34,0,34,0" PlaceholderText="搜索线路或地区"
+                         AutomationProperties.AutomationId="NodeSearch" AutomationProperties.Name="搜索线路或地区" />
+                <ui:Glyph Data="{StaticResource IconSearch}" Width="16" Height="16" HorizontalAlignment="Left" Margin="12,0,0,0"
+                          Foreground="{DynamicResource TextTertiaryBrush}" IsHitTestVisible="False" />
+                <Button Classes="icon" HorizontalAlignment="Right" Margin="0,0,4,0" Width="28" Height="28" MinHeight="28" Click="OnClearSearch"
+                        IsVisible="{Binding HasSearch}" AutomationProperties.Name="清除搜索" ToolTip.Tip="清除搜索" AutomationProperties.AutomationId="ClearSearch">
+                    <ui:Glyph Data="{StaticResource IconX}" Width="14" Height="14" />
+                </Button>
+            </Panel>
+            <Border Grid.Column="2" Classes="segment-host" Margin="16,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="线路类型">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton Classes="segment" Content="全部" GroupName="lineFilter" IsChecked="{Binding FilterAll}" AutomationProperties.AutomationId="FilterAll" />
+                    <RadioButton Classes="segment" Content="专线" GroupName="lineFilter" IsChecked="{Binding FilterDedicated}" AutomationProperties.AutomationId="FilterDedicated" />
+                    <RadioButton Classes="segment" Content="普通线路" GroupName="lineFilter" IsChecked="{Binding FilterDirect}" AutomationProperties.AutomationId="FilterDirect" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <ui:NoticeBar Text="{Binding NodesHint}" Kind="info" Margin="0,16,0,0" AutomationProperties.AutomationId="NodesHint" />
+
+        <!-- Empty states: what is missing and the one step that helps. -->
+        <Border Classes="card" Margin="0,16,0,0" Padding="24,40" IsVisible="{Binding ShowNodesEmpty}">
+            <StackPanel HorizontalAlignment="Center">
+                <ui:Glyph Data="{StaticResource IconWorld}" Width="36" Height="36" Foreground="{DynamicResource TextTertiaryBrush}" HorizontalAlignment="Center" />
+                <TextBlock Classes="muted" Text="{Binding NodesEmptyText}" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,12,0,0"
+                           AutomationProperties.AutomationId="NodesEmpty" />
+                <Button Classes="primary" Command="{Binding OpenPlansCommand}" HorizontalAlignment="Center" Margin="0,16,0,0" IsVisible="{Binding NodesEmptyBuy}"
+                        AutomationProperties.Name="购买套餐">
+                    <ui:Labeled Icon="{StaticResource IconExternalLink}" Text="购买套餐" />
+                </Button>
+                <Button Content="清除筛选" Command="{Binding ClearFilterCommand}" HorizontalAlignment="Center" Margin="0,16,0,0"
+                        IsVisible="{Binding NodesEmptyClear}" AutomationProperties.AutomationId="ClearFilter" />
+                <Button Command="{Binding RefreshCommand}" HorizontalAlignment="Center" Margin="0,16,0,0" IsVisible="{Binding NodesEmptyRefresh}"
+                        AutomationProperties.Name="刷新">
+                    <ui:Labeled Icon="{StaticResource IconRefresh}" Text="刷新" />
+                </Button>
+            </StackPanel>
+        </Border>
+
+        <ItemsControl ItemsSource="{Binding Groups}" AutomationProperties.AutomationId="NodeList">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="client:RegionGroup">
+                    <StackPanel Margin="0,20,0,0">
+                        <StackPanel Orientation="Horizontal" Margin="4,0,0,8" Spacing="8">
+                            <TextBlock Classes="card-title" Text="{Binding Region}" />
+                            <TextBlock Classes="faint" Text="{Binding CountText}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Border Classes="card" Padding="6">
+                            <ItemsControl ItemsSource="{Binding Rows}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="client:NodeRow">
+                                        <Button Classes="row" Margin="0,1"
+                                                Command="{Binding $parent[UserControl].((app:AppViewModel)DataContext).SelectCommand}"
+                                                CommandParameter="{Binding Id}" AutomationProperties.Name="{Binding SpokenName}">
+                                            <Border Classes="row-body" Classes.selected="{Binding Selected}" Padding="12,10" CornerRadius="8">
+                                                <Grid ColumnDefinitions="30,*,Auto">
+                                                    <!-- Selection is a mark AND the word "已选", never colour alone. -->
+                                                    <Ellipse Width="18" Height="18" Stroke="{DynamicResource StrokeStrongBrush}" StrokeThickness="1.5"
+                                                             HorizontalAlignment="Left" VerticalAlignment="Center" IsVisible="{Binding !Selected}" />
+                                                    <ui:Glyph Data="{StaticResource IconCircleCheck}" Width="20" Height="20" Foreground="{DynamicResource BrandBrush}"
+                                                              HorizontalAlignment="Left" VerticalAlignment="Center" IsVisible="{Binding Selected}" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip.Tip="{Binding Name}" />
+                                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0" Spacing="12">
+                                                        <TextBlock Text="已选" IsVisible="{Binding Selected}" Foreground="{DynamicResource BrandBrush}" FontSize="12"
+                                                                   FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                        <Border Classes="line-tag" Classes.dedicated="{Binding IsDedicated}">
+                                                            <TextBlock Text="{Binding LineLabel}" />
+                                                        </Border>
+                                                        <TextBlock Classes="caption" Text="{Binding RateText}" VerticalAlignment="Center" TextWrapping="NoWrap"
+                                                                   MinWidth="86" TextAlignment="Right" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Border>
+                    </StackPanel>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </StackPanel>
+</UserControl>

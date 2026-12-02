@@ -1,0 +1,124 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="using:AsterLink.Linux.App"
+             xmlns:ui="using:AsterLink.Linux.App.Controls"
+             x:Class="AsterLink.Linux.App.Views.AccountView"
+             x:DataType="app:AppViewModel">
+    <!-- Account: who is signed in and the website entries, appearance, running in the background, the background service,
+         about, then sign out / quit. -->
+    <StackPanel MaxWidth="760" HorizontalAlignment="Left">
+        <Border Classes="card">
+            <StackPanel>
+                <Grid ColumnDefinitions="Auto,*">
+                    <Border Width="48" Height="48" CornerRadius="24" Background="{DynamicResource BrandFillBrush}" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding AccountInitial}" Foreground="{DynamicResource OnBrandBrush}" FontSize="20" FontWeight="SemiBold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <TextBlock Text="{Binding UserEmail}" FontSize="16" FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                       AutomationProperties.AutomationId="AccountEmail" />
+                            <Border Classes="pill" IsVisible="{Binding IsAdmin}" VerticalAlignment="Center">
+                                <TextBlock Text="管理员账号" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Classes="muted" Text="{Binding AccountPlanSummary}" Margin="0,4,0,0" AutomationProperties.AutomationId="AccountSummary" />
+                    </StackPanel>
+                </Grid>
+                <Border Classes="divider" Margin="0,18,0,14" />
+                <WrapPanel>
+                    <Button Classes="primary" Command="{Binding OpenPlansCommand}" Margin="0,0,8,0" AutomationProperties.AutomationId="OpenPlans"
+                            AutomationProperties.Name="{Binding RenewText}">
+                        <ui:Labeled Icon="{StaticResource IconCrown}" Text="{Binding RenewText}" />
+                    </Button>
+                    <Button Command="{Binding OpenOrdersCommand}" Margin="0,0,8,0" AutomationProperties.AutomationId="OpenOrders" AutomationProperties.Name="订单记录">
+                        <ui:Labeled Icon="{StaticResource IconReceipt}" Text="订单记录" />
+                    </Button>
+                    <Button Command="{Binding OpenDashboardCommand}" AutomationProperties.AutomationId="OpenDashboard" AutomationProperties.Name="网站控制台">
+                        <ui:Labeled Icon="{StaticResource IconLayoutDashboard}" Text="网站控制台" />
+                    </Button>
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+
+        <TextBlock Classes="section" Text="外观" Margin="4,28,0,10" />
+        <Border Classes="card">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Classes="body" Text="主题" VerticalAlignment="Center" />
+                <Border Grid.Column="1" Classes="segment-host" AutomationProperties.Name="主题">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton Classes="segment" Content="跟随系统" GroupName="theme" IsChecked="{Binding ThemeSystem}" AutomationProperties.AutomationId="ThemeSystem" />
+                        <RadioButton Classes="segment" Content="浅色" GroupName="theme" IsChecked="{Binding ThemeLight}" AutomationProperties.AutomationId="ThemeLight" />
+                        <RadioButton Classes="segment" Content="深色" GroupName="theme" IsChecked="{Binding ThemeDark}" AutomationProperties.AutomationId="ThemeDark" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
+
+        <TextBlock Classes="section" Text="通用" Margin="4,28,0,10" />
+        <Border Classes="card">
+            <Grid ColumnDefinitions="Auto,*">
+                <ui:Glyph Data="{StaticResource IconInfoCircle}" Foreground="{DynamicResource BrandBrush}" VerticalAlignment="Top" />
+                <TextBlock Grid.Column="1" Classes="muted" Margin="12,0,0,0" Text="{Binding BackgroundNote}" AutomationProperties.AutomationId="BackgroundNote" />
+            </Grid>
+        </Border>
+
+        <TextBlock Classes="section" Text="后台服务" Margin="4,28,0,10" />
+        <Border Classes="card">
+            <StackPanel DataContext="{Binding Daemon}" x:DataType="app:DaemonPanel">
+                <!-- Normal: one line. A problem: the card with its reason and the one thing that helps. -->
+                <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding IsReady}">
+                    <ui:Glyph Data="{StaticResource IconCircleCheck}" Foreground="{DynamicResource BrandBrush}" />
+                    <TextBlock Classes="body" Text="{Binding State}" VerticalAlignment="Center" AutomationProperties.AutomationId="ServiceStateReady" />
+                </StackPanel>
+                <ui:DaemonCard IsVisible="{Binding NotReady}" />
+                <Expander Header="故障排查" Margin="0,12,0,0" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="Troubleshooting">
+                    <StackPanel>
+                        <TextBlock Classes="caption"
+                                   Text="连接异常且无法恢复时，可以先退出登录，再在终端执行 sudo systemctl restart asterlinkd 重启后台服务，然后重新登录。" />
+                        <Button Command="{Binding RefreshCommand}" HorizontalAlignment="Left" Margin="0,10,0,0" MinHeight="30"
+                                AutomationProperties.AutomationId="ServiceRecheck" AutomationProperties.Name="重新检测">
+                            <ui:Labeled Icon="{StaticResource IconRefresh}" Text="重新检测" />
+                        </Button>
+                    </StackPanel>
+                </Expander>
+            </StackPanel>
+        </Border>
+
+        <TextBlock Classes="section" Text="关于" Margin="4,28,0,10" />
+        <Border Classes="card">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="12">
+                    <ui:BrandMark Width="36" Height="36" />
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="AsterLink" FontSize="15" FontWeight="SemiBold" />
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Classes="caption" Text="{Binding VersionText}" AutomationProperties.AutomationId="Version" />
+                            <TextBlock Classes="caption" Text="{Binding DevelopmentMarker}" IsVisible="{Binding IsDevelopmentBuild}" />
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8">
+                    <Button Command="{Binding CopyDiagnosticsCommand}" MinHeight="32" ToolTip.Tip="联系客服时可粘贴这段信息，其中只有应用版本、系统版本、连接状态和错误码"
+                            AutomationProperties.AutomationId="CopyDiagnostics" AutomationProperties.Name="{Binding CopyDiagnosticsText}"
+                            AutomationProperties.HelpText="联系客服时可粘贴这段信息，其中只有应用版本、系统版本、连接状态和错误码">
+                        <ui:Labeled Icon="{StaticResource IconCopy}" Text="{Binding CopyDiagnosticsText}" />
+                    </Button>
+                    <Button Command="{Binding OpenWebsiteCommand}" MinHeight="32" AutomationProperties.AutomationId="OpenWebsite" AutomationProperties.Name="访问官网">
+                        <ui:Labeled Icon="{StaticResource IconExternalLink}" Text="访问官网" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <StackPanel Orientation="Horizontal" Margin="0,28,0,0" Spacing="8">
+            <Button Command="{Binding SignOutCommand}" AutomationProperties.AutomationId="SignOut" AutomationProperties.Name="退出登录">
+                <ui:Labeled Icon="{StaticResource IconLogout}" Text="退出登录" />
+            </Button>
+            <Button Classes="danger" Command="{Binding ExitCommand}" AutomationProperties.AutomationId="Exit" AutomationProperties.Name="退出 AsterLink">
+                <ui:Labeled Icon="{StaticResource IconPower}" Text="退出 AsterLink" />
+            </Button>
+        </StackPanel>
+        <TextBlock Classes="faint" Text="退出 AsterLink 会先断开连接，再关闭程序。" Margin="2,8,0,0" />
+    </StackPanel>
+</UserControl>

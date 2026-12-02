@@ -1,0 +1,30 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="AsterLink.Linux.App.App"
+             Name="AsterLink"
+             RequestedThemeVariant="Default">
+    <!-- Default variant: Avalonia follows the desktop's colour scheme (xdg-desktop-portal) and uses light when nothing
+         answers (handoff_linux.md 8.2). The user's choice on the account page overrides it. -->
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceInclude x:Key="Light" Source="avares://AsterLink/Theme/Light.axaml" />
+                <ResourceInclude x:Key="Dark" Source="avares://AsterLink/Theme/Dark.axaml" />
+            </ResourceDictionary.ThemeDictionaries>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceInclude Source="avares://AsterLink/Theme/Brand.axaml" />
+                <ResourceInclude Source="avares://AsterLink/Theme/Icons.axaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
+    <Application.Styles>
+        <FluentTheme>
+            <!-- The accent the framework's own controls use (check boxes, focus, selection) is the brand role of each scheme. -->
+            <FluentTheme.Palettes>
+                <ColorPaletteResources x:Key="Light" Accent="{StaticResource BrandAccent}" />
+                <ColorPaletteResources x:Key="Dark" Accent="{StaticResource BrandAccent}" />
+            </FluentTheme.Palettes>
+        </FluentTheme>
+        <StyleInclude Source="avares://AsterLink/Theme/Styles.axaml" />
+    </Application.Styles>
+</Application>

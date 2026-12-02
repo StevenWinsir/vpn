@@ -1,0 +1,50 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Light scheme. Every colour role is one website token (frontend/src/app/globals.css, handoff 4.2), checked by
+         scripts/test-brand-assets.py; views use the role names only (DynamicResource), never a colour literal. Same
+         values and names as apps/windows/AsterLink.App/Theme, so the two desktop apps look alike. -->
+    <!-- brand: text, icons, the selected item -->
+    <SolidColorBrush x:Key="BrandBrush" Color="#0D7B61" />
+    <!-- brand-fill: primary buttons, the connected disc -->
+    <SolidColorBrush x:Key="BrandFillBrush" Color="#0D7B61" />
+    <SolidColorBrush x:Key="BrandFillHoverBrush" Color="#09624F" />
+    <SolidColorBrush x:Key="OnBrandBrush" Color="#FFFFFF" />
+    <!-- brand-soft: selected rows, tags, the connected glow -->
+    <SolidColorBrush x:Key="BrandSoftBrush" Color="#E8F5EF" />
+    <!-- bg / surface / surface-2: window, cards, sidebar and quiet fills -->
+    <SolidColorBrush x:Key="BackgroundBrush" Color="#F7F8FA" />
+    <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="SurfaceMutedBrush" Color="#F3F7F5" />
+    <!-- border / border-strong -->
+    <SolidColorBrush x:Key="StrokeBrush" Color="#E9EEED" />
+    <SolidColorBrush x:Key="StrokeStrongBrush" Color="#CDD9D4" />
+    <!-- text / text-2 / text-3 -->
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#172D2B" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#566A66" />
+    <SolidColorBrush x:Key="TextTertiaryBrush" Color="#66756F" />
+    <!-- warning and danger come as sets (text, background, border) -->
+    <SolidColorBrush x:Key="WarnTextBrush" Color="#7C2D12" />
+    <SolidColorBrush x:Key="WarnBackgroundBrush" Color="#FFF4EC" />
+    <SolidColorBrush x:Key="WarnBorderBrush" Color="#F3C7A8" />
+    <SolidColorBrush x:Key="DangerTextBrush" Color="#B91C1C" />
+    <SolidColorBrush x:Key="DangerBackgroundBrush" Color="#FDECEC" />
+    <!-- focus: the keyboard focus ring -->
+    <SolidColorBrush x:Key="FocusBrush" Color="#3DC89A" />
+    <!-- chart-grid: the rate chart -->
+    <SolidColorBrush x:Key="ChartGridBrush" Color="#EEF3F0" />
+    <!-- seg-active-bg / seg-active-text: the chosen segment, as on the website -->
+    <SolidColorBrush x:Key="SegActiveBrush" Color="#173F35" />
+    <SolidColorBrush x:Key="SegActiveTextBrush" Color="#FFFFFF" />
+    <!-- story-*: the brand column of the sign-in view (the website's dark story column) -->
+    <SolidColorBrush x:Key="StoryBackgroundBrush" Color="#123F34" />
+    <SolidColorBrush x:Key="StoryTextBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="StoryCopyBrush" Color="#B1C9BE" />
+    <SolidColorBrush x:Key="StoryCheckBrush" Color="#77C6A4" />
+    <!-- Not a token: light cards float on a faint shadow of the text colour; dark cards are separated by their border only. -->
+    <BoxShadows x:Key="CardShadow">0 2 10 0 #12172D2B</BoxShadows>
+    <!-- Pointer-over wash for rows and quiet buttons: the text colour at a low alpha, so it works on any surface. -->
+    <SolidColorBrush x:Key="HoverBrush" Color="#0A172D2B" />
+    <SolidColorBrush x:Key="PressedBrush" Color="#14172D2B" />
+    <!-- The sidebar: surface-2 (no translucent backdrop on Linux: compositors differ, the plain token is the same everywhere). -->
+    <SolidColorBrush x:Key="SidebarBrush" Color="#F3F7F5" />
+</ResourceDictionary>

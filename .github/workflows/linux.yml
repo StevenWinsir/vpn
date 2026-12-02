@@ -17,6 +17,10 @@ name: Linux client CI
 # the pinned nfpm, signs the rpm with a throw-away key and audits everything (L5-02); each package is installed, upgraded,
 # removed and purged inside a throw-away systemd container of every supported distribution (L5-01, L5-03); a soak runs the
 # installed package against the real backend (L5-04: 10 minutes on pull requests, the hours given when started by hand).
+# Round 6 adds the Avalonia desktop app (docs/linux-ui.md): build and tests (L6-01), every page drawn by the design preview with
+# its words, the copy rules and no clipping (L6-02), the real window on a virtual display with and without a Secret Service and
+# against a real gnome-keyring (L6-03), the brand and copy guards (L6-04), and the installed window in the systemd container of
+# round 4, driven through the accessibility bus against the real backend: sign-in, connect, traffic, disconnect, tray (L6-05).
 
 on:
   pull_request:
@@ -41,6 +45,11 @@ on:
       - 'backend/internal/api/android_billing_world_test.go'
       - 'backend/internal/api/presence_world_test.go'
       - 'scripts/test-app-copy.py'
+      - 'scripts/test-brand-assets.py'
+      - 'apps/brand-manifest.json'
+      - 'apps/windows/AsterLink.Shared/**'
+      - 'apps/windows/AsterLink.Tests/**'
+      - 'apps/windows/Directory.Build.props'
       - '.github/workflows/linux.yml'
   push:
     branches: [main]
@@ -65,6 +74,11 @@ on:
       - 'backend/internal/api/android_billing_world_test.go'
       - 'backend/internal/api/presence_world_test.go'
       - 'scripts/test-app-copy.py'
+      - 'scripts/test-brand-assets.py'
+      - 'apps/brand-manifest.json'
+      - 'apps/windows/AsterLink.Shared/**'
+      - 'apps/windows/AsterLink.Tests/**'
+      - 'apps/windows/Directory.Build.props'
       - '.github/workflows/linux.yml'
   workflow_dispatch:
     inputs:
@@ -297,6 +311,57 @@ jobs:
             artifacts/native-linux/cli/**/*.json
             artifacts/native-linux/cli/**/*.log
             artifacts/native-linux/cli/**/*.txt
+          if-no-files-found: warn
+
+  gui:
+    name: Linux desktop app (build, tests, pages, keyring; the installed window against the real backend in a systemd container)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      AVALONIA_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Prepare the hash-locked Mihomo lifecycle patch
+        run: python3 scripts/prepare_mihomo.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: |
+            native/core/go.sum
+            backend/go.sum
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: apps/linux/global.json
+      - name: Virtual display, session bus, GNOME keyring, secret-tool and the fonts the app names first
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends xvfb xauth dbus-x11 gnome-keyring libsecret-tools fonts-noto-cjk fontconfig >/dev/null
+      - name: Download modules as the runner user
+        run: |
+          (cd native/core && go mod download)
+          (cd backend && go mod download)
+      - name: Build, tests, every page drawn, real window with and without a keyring, guards (L6-01 to L6-04)
+        run: python3 scripts/test-native-linux.py --suite gui --out artifacts/native-linux/gui --report artifacts/native-linux/gui-results.json
+      - name: The installed window against the real backend, driven through AT-SPI (L6-05, L6-03)
+        if: always()
+        run: sudo -E env "PATH=$PATH" python3 scripts/test-native-linux.py --suite gui-container --gui-publish artifacts/native-linux/gui/publish --out artifacts/native-linux/gui-desktop --report artifacts/native-linux/gui-desktop-results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-gui
+          path: |
+            artifacts/native-linux/gui-results.json
+            artifacts/native-linux/gui-desktop-results.json
+            artifacts/native-linux/gui/preview/**
+            artifacts/native-linux/gui/self-test-*.json
+            artifacts/native-linux/gui-desktop/**/*.json
+            artifacts/native-linux/gui-desktop/**/*.log
+            artifacts/native-linux/gui-desktop/**/*.txt
+            artifacts/native-linux/gui-desktop/**/*.png
           if-no-files-found: warn
 
   package:

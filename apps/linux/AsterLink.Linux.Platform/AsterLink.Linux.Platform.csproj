@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The Linux implementations of the four platform interfaces of AsterLink.Shared (handoff_linux.md 8.1) and the desktop
+       facts the window needs (tray host, Secret Service). Plain net10.0 without any UI framework: every rule here is unit
+       tested on any OS, and the D-Bus parts run against real services in the Linux CI. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>AsterLink.Linux.Platform</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The same D-Bus library (and version) the UI framework already uses for the tray and the accessibility bridge. -->
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.94.1" />
+    <ProjectReference Include="..\..\windows\AsterLink.Shared\AsterLink.Shared.csproj" />
+  </ItemGroup>
+
+  <!-- The public build parameters (handoff_linux.md 6.3: the daemon pins api_base and channel; the app also needs the website
+       address). scripts/build-native-linux.py passes the release env file; a plain build uses the public sample. -->
+  <PropertyGroup>
+    <AsterLinkEnvFile Condition="'$(AsterLinkEnvFile)' == ''">$(MSBuildThisFileDirectory)..\.env.example</AsterLinkEnvFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="$(AsterLinkEnvFile)" LogicalName="asterlink-build.env" Link="asterlink-build.env" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AsterLink.Linux.Tests" />
+  </ItemGroup>
+
+</Project>

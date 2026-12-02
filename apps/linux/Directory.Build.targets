@@ -1,0 +1,6 @@
+<Project>
+  <!-- The UI framework's build package runs a statistics task before every compile and reports to its vendor. Nothing about
+       this project's builds leaves the machine: the target is replaced by an empty one (CI also sets the vendor's opt-out
+       variable). scripts/the gui suite of test-native-linux.py checks that this override stays. -->
+  <Target Name="AvaloniaStats" />
+</Project>
