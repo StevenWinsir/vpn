@@ -253,6 +253,10 @@ public partial class App : Application
             remember_unavailable = model.RememberUnavailableText,
             daemon = model.Daemon.Health.ToString(),
             version = LinuxBuild.Version,
+            // Where the scale came from: the screens the windowing layer sees ("Default" alone means it could not use RandR
+            // and every scale is 1) and where the window sits.
+            screens = (window.Screens?.All ?? []).Select(s => new { name = s.DisplayName, scaling = s.Scaling, bounds = s.Bounds.ToString() }).ToArray(),
+            position = window.Position.ToString(),
         };
         try { await File.WriteAllTextAsync(path, JsonSerializer.Serialize(report)); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }

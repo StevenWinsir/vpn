@@ -753,7 +753,7 @@ class Run(ds.Run):
         shutil.copyfile(ROOT / 'scripts' / 'linux' / 'gui_session.py', self.SESSION)
         os.chmod(self.SESSION, 0o755)
         gui_suite.DISPLAY = DESKTOP_DISPLAY
-        xvfb = subprocess.Popen(['Xvfb', DESKTOP_DISPLAY, '-screen', '0', '1280x800x24', '-nolisten', 'tcp', '-ac'], stdout=subprocess.DEVNULL,
+        xvfb = subprocess.Popen(['Xvfb', DESKTOP_DISPLAY, '-screen', '0', '1920x1200x24', '-nolisten', 'tcp', '-ac'], stdout=subprocess.DEVNULL,
                                 stderr=open(self.desktop_out / 'xvfb.log', 'w'))
         self.processes.append(xvfb)
         if not wait_for(lambda: Path('/tmp/.X11-unix/X%s' % DESKTOP_DISPLAY[1:]).exists() or xvfb.poll() is not None, 20) or xvfb.poll() is not None:
@@ -905,12 +905,15 @@ class Run(ds.Run):
             shot = self.out / 'shots' / 'desktop-zh-CN-150pct.png'
             scaled = self.self_test(user, GUI, self.desktop_out / 'scale-150.json', 'zh_CN.UTF-8', shot=shot)
             self.set_resources('')
+            # The X11 libraries the windowing layer loads at run time (a missing libXrandr means no per-screen scale at all).
+            known = subprocess.run(['ldconfig', '-p'], capture_output=True, text=True).stdout
+            x11_libs = {name: name in known for name in ('libXrandr.so.2', 'libXi.so.6', 'libXcursor.so.1', 'libXext.so.6', 'libXfixes.so.3')}
             self.record('L7-03.scale_150', dpi == '144' and scaled.get('scaling') == 1.5
                         and scaled.get('rendered') is True and shot.exists() and shot.stat().st_size > 20000,
                         'Xft.dpi 144 in the display\'s resources (what GNOME and KDE write for 150 %%; the display says %s): the window '
-                        'rendered %s at %sx%s logical pixels with render scale %s; screenshot %s (%d bytes)' % (
-                            dpi, scaled.get('rendered'),
-                            scaled.get('width'), scaled.get('height'), scaled.get('scaling'), shot.name, shot.stat().st_size if shot.exists() else 0))
+                        'rendered %s at %sx%s logical pixels with render scale %s at %s; screens %s; X11 libraries %s; screenshot %s (%d bytes)' % (
+                            dpi, scaled.get('rendered'), scaled.get('width'), scaled.get('height'), scaled.get('scaling'), scaled.get('position'),
+                            scaled.get('screens'), x11_libs, shot.name, shot.stat().st_size if shot.exists() else 0))
 
             # 8. Removal: the menu entry, the icons and the program leave with the package; the caches forget them.
             done = self.pm.remove()
