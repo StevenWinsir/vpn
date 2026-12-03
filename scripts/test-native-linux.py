@@ -860,7 +860,7 @@ def run_package(args):
         record('package.metadata_%s' % arch, fields.get('Depends') == 'systemd (>= 239)' and fields.get('Recommends') == ', '.join(package_suite.WEAK['deb'])
                and requires == ['systemd'] and header.get(1050, [''])[0] == '239' and header.get(1007) == 'asterlink'
                and header.get(1014, '').startswith('Copyright AsterLink') and list(header.get(5046) or []) == package_suite.WEAK['rpm']
-               and not header.get(5048) and 'Suggests' not in fields and fields.get('Architecture') == arch and header.get(1022) == packager.MACHINE[arch]
+               and not header.get(5049) and 'Suggests' not in fields and fields.get('Architecture') == arch and header.get(1022) == packager.MACHINE[arch]
                and sorted(deb['control']) == ['control', 'md5sums', 'postinst', 'postrm', 'prerm'],
                'deb Depends %r, Recommends %r; rpm Requires %s >= %s, Recommends %s, License %r, build host %r, arch %s/%s; maintainer scripts %s' % (
                    fields.get('Depends'), fields.get('Recommends'), requires, header.get(1050, ['?'])[0], header.get(5046) or 'none',

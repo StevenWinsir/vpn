@@ -84,20 +84,27 @@ def publish_gui(arch, target: Path, version, env_values, timeout=1800):
         return False, 'the .NET SDK is not installed (apps/linux/global.json)'
     target = Path(target).resolve()
     shutil.rmtree(target, ignore_errors=True)
-    env = dict(os.environ, DOTNET_CLI_TELEMETRY_OPTOUT='1', AVALONIA_TELEMETRY_OPTOUT='1', DOTNET_NOLOGO='1')
     with tempfile.TemporaryDirectory(prefix='asterlink-gui-env-') as folder:
+        # A private runtime folder: .NET 10 keeps the files of a user's named mutexes (the SDK's first-run migration takes one)
+        # in $XDG_RUNTIME_DIR, which under sudo -E still names the invoking user's /run/user/<uid> (missing on a CI runner).
+        # The same folder serves as $TMPDIR. No build servers stay behind.
+        scratch = Path(folder) / 'tmp'
+        scratch.mkdir(mode=0o700)
+        env = dict(os.environ, DOTNET_CLI_TELEMETRY_OPTOUT='1', AVALONIA_TELEMETRY_OPTOUT='1', DOTNET_NOLOGO='1',
+                   DOTNET_SKIP_FIRST_TIME_EXPERIENCE='1', MSBUILDDISABLENODEREUSE='1', DOTNET_CLI_USE_MSBUILD_SERVER='0',
+                   TMPDIR=str(scratch), XDG_RUNTIME_DIR=str(scratch))
         env_file = Path(folder) / 'asterlink-build.env'
         env_file.write_text(''.join('%s=%s\n' % (key, env_values[key]) for key in GUI_ENV_KEYS), encoding='utf-8')
         restore = subprocess.run([dn, 'restore', str(GUI_PROJECT), '--locked-mode', '--nologo'], capture_output=True, text=True,
                                  env=env, timeout=timeout)
         if restore.returncode != 0:
-            return False, 'locked-mode restore failed: ' + (restore.stdout + restore.stderr)[-1500:]
+            return False, 'locked-mode restore failed: ' + _ends(restore.stdout + restore.stderr)
         built = subprocess.run([dn, 'publish', str(GUI_PROJECT), '-c', 'Release', '-r', GUI_RID[arch], '--no-restore', '-o', str(target),
                                 '--nologo', '-p:AsterLinkEnvFile=%s' % env_file, '-p:Version=%s' % version, '-p:CI=true',
                                 '-p:DebugType=none', '-p:DebugSymbols=false'], capture_output=True, text=True, env=env, timeout=timeout)
     program = target / 'AsterLink'
     if built.returncode != 0 or not program.is_file():
-        return False, 'publish failed: ' + (built.stdout + built.stderr)[-1500:]
+        return False, 'publish failed: ' + _ends(built.stdout + built.stderr)
     extra = sorted(p.name for p in target.iterdir() if p.name != 'AsterLink')
     if extra:
         return False, 'publish left more than the single program: %s' % ', '.join(extra)
@@ -105,6 +112,11 @@ def publish_gui(arch, target: Path, version, env_values, timeout=1800):
     if not facts.get('elf') or facts.get('machine') != ELF_MACHINE[arch]:
         return False, 'the published program is not an ELF for %s' % arch
     return True, '%s, %d bytes' % (GUI_RID[arch], program.stat().st_size)
+
+
+def _ends(text, head=700, tail=1100):
+    """The start (where an unhandled exception names itself) and the end of a long tool output."""
+    return text if len(text) <= head + tail else text[:head] + ' [...] ' + text[-tail:]
 
 
 def elf_facts(path: Path):
