@@ -523,6 +523,90 @@ public class SessionControllerTests
     }
 
     [Fact]
+    public async Task Launch_attaches_to_the_session_another_front_end_started_without_signing_in()
+    {
+        // Linux: the command line already signed this user in (a resident session); the window shows it (handoff_linux.md 8.4).
+        var harness = new Harness(rememberedEmail: "other@example.com");
+        harness.Credentials.Items[harness.Key("other@example.com")] = "saved";
+        harness.Script(Replies.Plan(state: "connected", selected: Replies.NodeA, configReady: true));
+        harness.Session.AttachAllowed = () => true;
+        await harness.Session.LaunchAsync();
+
+        Assert.Equal(AppPhase.SignedIn, harness.Session.Phase);
+        Assert.True(harness.Session.Attached);
+        Assert.Equal("connected", harness.Session.Snapshot.State);
+        Assert.Equal("user@example.com", harness.Session.Email);
+        Assert.Empty(harness.Transport.Commands(IpcCommands.Login));
+        Assert.Equal("other@example.com", harness.Preferences.RememberedEmail);
+        Assert.Single(harness.Credentials.Items);
+    }
+
+    [Fact]
+    public async Task Launch_with_nothing_to_attach_to_falls_back_to_the_usual_start()
+    {
+        var harness = new Harness(rememberedEmail: "user@example.com");
+        harness.Credentials.Items[harness.Key("user@example.com")] = "saved";
+        harness.Script(Replies.Plan(), (_, _, _) => Replies.Snapshot(Replies.SignedOut()));
+        harness.Session.AttachAllowed = () => true;
+        await harness.Session.LaunchAsync();
+
+        Assert.Equal(AppPhase.SignedIn, harness.Session.Phase);
+        Assert.False(harness.Session.Attached);
+        Assert.Single(harness.Transport.Commands(IpcCommands.Login));
+    }
+
+    [Fact]
+    public async Task Leaving_an_attached_session_neither_disconnects_nor_signs_out()
+    {
+        var harness = new Harness();
+        harness.Script(Replies.Plan(state: "connected", selected: Replies.NodeA, configReady: true));
+        harness.Session.AttachAllowed = () => true;
+        await harness.Session.LaunchAsync();
+        Assert.True(harness.Session.Attached);
+        await harness.Session.ShutdownAsync();
+
+        Assert.Empty(harness.Transport.Commands(IpcCommands.Disconnect));
+        Assert.Empty(harness.Transport.Commands(IpcCommands.Logout));
+        Assert.Equal(1, harness.Transport.Stops);
+    }
+
+    [Fact]
+    public async Task An_attached_session_that_expires_is_not_replaced_by_a_password_saved_here()
+    {
+        var harness = new Harness(rememberedEmail: "user@example.com");
+        harness.Credentials.Items[harness.Key("user@example.com")] = "saved";
+        var expired = Replies.SignedOut(new ErrorView { Code = "native_session_expired", Message = "登录已失效，请重新登录" });
+        var reads = 0;
+        harness.Transport.Handler = (command, _, _) => Task.FromResult(Replies.Snapshot(command == IpcCommands.ReadSnapshot && ++reads > 1 ? expired : Replies.Plan()));
+        harness.Session.AttachAllowed = () => true;
+        await harness.Session.LaunchAsync();
+        Assert.True(harness.Session.Attached);
+
+        await harness.Session.PollAsync();
+        await Task.Delay(50);
+        Assert.Equal(AppPhase.SignedOut, harness.Session.Phase);
+        Assert.False(harness.Session.Attached);
+        Assert.Empty(harness.Transport.Commands(IpcCommands.Login));
+    }
+
+    [Fact]
+    public async Task A_sign_in_from_the_window_ends_the_attachment()
+    {
+        var harness = new Harness();
+        harness.Script(Replies.Plan(state: "ready"), (command, _, _) => Replies.Snapshot(command == IpcCommands.ReadSnapshot ? Replies.Plan() : Replies.SignedOut()));
+        harness.Session.AttachAllowed = () => true;
+        await harness.Session.LaunchAsync();
+        Assert.True(harness.Session.Attached);
+        await harness.Session.SignOutAsync();
+        Assert.False(harness.Session.Attached);
+        harness.Script(Replies.Plan(state: "connected", selected: Replies.NodeA, configReady: true));
+        await harness.Session.SignInAsync("user@example.com", "secret-password", remember: false);
+        Assert.False(harness.Session.Attached);
+        await harness.Session.ShutdownAsync();
+        Assert.Single(harness.Transport.Commands(IpcCommands.Disconnect));
+    }
+
+    [Fact]
     public async Task Launch_with_an_unreadable_vault_asks_for_the_password_instead()
     {
         var harness = new Harness(rememberedEmail: "user@example.com");

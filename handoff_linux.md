@@ -82,7 +82,7 @@
 
 | 方案 | 复用 | 跨发行版 | 结论 |
 | --- | --- | --- | --- |
-| **Avalonia（C#，.NET 10 自包含）** | 直接引用 Windows 的 `AsterLink.Shared`；XAML 与 WPF 写法接近，四个视图可以对照移植；文案和错误分类与 Windows 一致 | 自包含发布，只依赖 libX11、fontconfig 等桌面必有的库 | **采用** |
+| **Avalonia（C#，.NET 10 自包含）** | 直接引用 Windows 的 `AsterLink.Shared`；XAML 与 WPF 写法接近，四个视图可以对照移植；文案和错误分类与 Windows 一致 | 自包含发布，只依赖 libX11、libXrandr（按屏幕缩放）、fontconfig 等桌面必有的库 | **采用** |
 | Go + Fyne | 只复用 Go 代码，UI 逻辑要重写一遍 | 需要 CGO 和 OpenGL，glibc 版本敏感 | 不采用 |
 | Tauri / Wails（WebKitGTK） | 可复用网站 React 组件 | webkit2gtk 4.0 和 4.1 在各发行版分布不一（RHEL 8 等较旧发行版只有 4.0），需要分发行版构建 | 不采用 |
 | Electron | 可复用网站 | 包体约 150 MB，内存占用高 | 不采用 |
@@ -360,7 +360,7 @@
 
 ### 9.2 一份描述生成三种包
 
-- nfpm 描述同时生成 deb 和 rpm（x64 和 arm64 各一份）。硬依赖只有 systemd：Go 静态二进制不依赖系统库。GUI 的运行库与中日韩字体写成弱依赖。
+- nfpm 描述同时生成 deb 和 rpm（x64 和 arm64 各一份）。硬依赖只有 systemd：Go 静态二进制不依赖系统库。GUI 的运行库（libX11、libICE、libSM、界面框架加载的 libXrandr、libXi、libXcursor、libXext、libXfixes，以及 fontconfig）、中日韩字体和打开网页的 xdg-utils 写成弱依赖（第 7 轮补入 libXrandr 等五个库，见第 7 轮记录）。
 - tar.gz 内容与 deb、rpm 相同，附带 install.sh 和 uninstall.sh（需要 root；脚本会检测发行版和 systemd，不满足时拒绝安装并说明原因）。适用于二级发行版。
 - 维护脚本的行为：
   - **安装**：创建用户组和设备 ID，执行 daemon-reload，启用并启动服务。
@@ -784,3 +784,46 @@
   - 第 7 轮：GUI 进入 deb/rpm（自包含单文件，`/usr/lib/asterlink/gui/AsterLink`）、desktop 文件与 hicolor 图标（`apps/linux/packaging/icons/` 已由品牌管线生成）、Noto CJK 弱依赖；`package_suite.OWNED` 与 foundation 的 `packaging.description` 同步，并重测 L5-03。
   - `gui_session.py` 的 AT-SPI 驱动与托盘替身可直接用于 L7-01、L7-02（从 desktop 文件启动、去掉托盘宿主后的退化）和 L7-04（结束 GUI 进程后会话结束）。
   - 单实例锁放在 `$XDG_RUNTIME_DIR`；附着同一 uid 的常驻会话时，退出 GUI 不得结束该会话（当前实现启动时不自动登录，正好留出这一步）。
+
+### 第 7 轮记录（2026-12-03）
+
+- **分支和 PR**：`worktree-linux-round7-desktop`（worktree `.claude/worktrees/linux-round7`，基于 main `f2f024d`），PR #130。证据取自 PR 头 `727ab7d` 的 Linux 运行 47092932443：30 个 Linux 任务中 29 个一次通过，openSUSE Leap 16 矩阵任务在第 5 轮起就有的“生成一次性 rpm 测试密钥”一步遇到 gpg-agent 的 “Corrupted protection”，重跑后通过，30 个 Linux 任务全部为绿。产物：linux-package（发布包与私有目录）、linux-package-ubuntu-24.04-ubuntu-24.04、linux-package-ubuntu-24.04-ubuntu-24.04-arm、linux-package-fedora-ubuntu-24.04（各含桌面阶段的截图与日志）、linux-gui（预览图、`gui-desktop` 的窗口会话日志）。
+- **做了什么**：
+  - 单实例（8.4）：锁与应答套接字放在 `$XDG_RUNTIME_DIR/asterlink/`（目录 0700，拒绝符号链接）；第二次启动请第一个窗口显示后立即退出；锁随进程消失，崩溃不留锁。没有 `$XDG_RUNTIME_DIR` 时不做协调、直接运行。
+  - 附着命令行会话：同一用户已用命令行登录（常驻会话）时，窗口不登录而是附着，连接页显示“由命令行登录。关闭或退出 AsterLink 不会结束这次登录，连接会保持。”，可以断开或连接；退出窗口不结束该会话。为此 `AsterLink.Shared` 的会话控制器增加了可选的附着入口（Windows 不调用，行为不变，Shared 测试 347 个）。
+  - 桌面注销与结束进程：SIGTERM、SIGINT、SIGHUP 时有序退出，随窗口持有的会话由守护进程结清；被 SIGKILL 时守护进程在连接断开后结清（第 3 轮的机制）。
+  - 睡眠：订阅 logind 的 PrepareForSleep，醒来后立即重新读取会话状态（守护进程自身在睡眠前已断开，第 3 轮）。没有系统总线时不订阅、不报错。
+  - 升级：每 2 秒检查自身程序文件是否被替换（`/proc/self/exe` 显示 deleted，或路径的大小、时间变了），被替换时连接页显示“AsterLink 已更新”“新版本已经安装，请重新打开 AsterLink 后继续使用。”与“重新打开”按钮；按下后放开单实例锁、启动新程序再退出。窗口藏在托盘时另发一次桌面通知“AsterLink 已更新”。
+  - 无障碍：提示条把文字作为无障碍名称，读屏软件能读到更新提示与附着说明。
+  - 打包：GUI（自包含单文件，`/usr/lib/asterlink/gui/AsterLink`）、`vip.asterlink.AsterLink.desktop`（Network 类，StartupWMClass AsterLink）、hicolor 16–512 PNG 与 scalable SVG 进入 deb、rpm、tar.gz，三种格式共 19 个文件、逐字节相同；安装与卸载脚本刷新菜单与图标缓存（工具存在时）；tar 的 `install.sh`、`uninstall.sh` 同样处理。弱依赖见下方“偏离计划”。GUI 以锁定模式还原后发布（不改共享项目的锁文件），发布目录只允许 `AsterLink` 一个文件并检查 ELF 架构。
+  - 合规：私有目录的第三方许可证与依赖清单（CycloneDX）加入桌面应用的 18 个 .NET 包（含运行时包）；发布审计的 Linux 基线新增一条：GUI 程序内的 `Mihomo`（来自与 Windows 共用的 Shared 库的进程间字段名，Windows 已有同样的基线决定）。
+  - 测试与 CI：`gui_suite.py` 增加 L7-04（SIGKILL 与 SIGTERM 两种结束方式）、附着、第二位用户、同一用户第二次启动；`package_suite.py` 在 Ubuntu 24.04（x64、arm64，deb）和 Fedora（rpm）上增加桌面阶段（L7-01、L7-02、L7-03、L7-05）；窗口自检增加字形检查（应用全部文案逐字按窗口的字体链排版，统计画不出的字）与缩放来源；预览增加 4 个场景与 150 % 图（共 86 张）；foundation 的 `packaging.desktop` 检查 GUI 来自暂存目录、nfpm 的推荐依赖与测试常量一致、硬依赖只有 systemd；文案守卫扫描 desktop 文件。
+  - 文档：`docs/linux-ui.md` 第 8 节“桌面集成”；`docs/linux-release.md` 的文件表、依赖表、许可证与审计说明。
+- **验收**（CI 替代测试；真机项一律 BLOCKED（无实机））：
+  - L7-01 PASS（Ubuntu 24.04 容器，x64 与 arm64 各一次）：apt 带推荐依赖安装，7 秒，装上 fonts-noto-cjk 与全部推荐项；`desktop-file-validate` 0 错误 0 警告，Exec 指向已安装的程序，Icon `asterlink`；9 个尺寸的 PNG 都是其标称尺寸、SVG 存在，图标缓存由安装重建并包含应用；按 Exec 以 `asterlink` 组成员 carol 在 Xvfb 上启动，1.5–2.0 秒内经 AT-SPI 可见、守护进程接纳、登录表单可用；托盘替身下注册的菜单为“未登录、显示窗口、连接、退出”，关窗后窗口隐藏、程序保持并通知一次“AsterLink 已在后台运行”；隐藏时再从菜单项启动，第二个进程 0.1 秒退出（exit 0），原窗口回到屏幕；去掉托盘宿主后关窗即退出。卸载（purge）后程序、菜单项、图标都不在，图标缓存不再含应用，清除后不留任何文件、单元、组、包记录，机器网络不变。
+  - L7-02 PASS（Fedora 容器，rpm）：dnf 带推荐依赖安装，6 秒，装上 google-noto-sans-cjk-fonts、libXrandr、libXcursor、libXfixes、xdg-utils，所有推荐项都满足；其余检查与 L7-01 相同，全部通过；dnf 删除后图标缓存不再含应用、不留任何东西。
+  - L7-03 PASS（上述三个桌面）：对照组——安装前（镜像构建时移除了所有能画“中”字的字体）用包内同一程序测出应用 2,020 条文案的 350 个字中 302 个画不出，证明测量有效；安装推荐依赖后，`LANG=zh_CN.UTF-8` 下 0 个画不出，全部由 Noto Sans CJK SC 绘制，100 % 截图 `shots/desktop-zh-CN-100pct.png`；显示器资源 `Xft.dpi: 144`（GNOME、KDE 在 150 % 时写入的值，从显示器读回为 144）时窗口的渲染缩放为 1.5，逻辑尺寸 1000×680，截图 `shots/desktop-zh-CN-150pct.png`（约 112 KB）。另有 headless 预览的 150 % 与 200 % 图（L6-02.sizes）。
+  - L7-04 PASS（GUI 容器，真实后端世界）：经窗口连接后后端有 1 个在线租约；对窗口进程发 SIGKILL 与 SIGTERM（模拟桌面注销）各一次，进程结束后 0 秒内守护进程显示未登录、后端该账户 0 个在线租约、隧道接口消失。
+  - L7-05 PASS（三个桌面）：0.9.0 的窗口打开时用包管理器升级到 0.9.1，窗口显示“AsterLink 已更新 / 新版本已经安装，请重新打开 AsterLink 后继续使用。”与“重新打开”；按下后旧进程结束，新进程启动并被升级后的守护进程（0.9.1）接纳，登录表单可用。
+  - 附加检查 PASS（GUI 容器）：命令行登录并连接后，同一用户打开窗口直接附着（不登录，显示附着说明，可断开）；附着的窗口经托盘退出后命令行会话仍为 connected、仍有 1 个在线租约；同组的另一位用户 carol 打开窗口看到“本机的另一位用户正在使用 AsterLink”、登录表单不可用，alice 的会话不受影响；同一用户第二次启动 0.1 秒退出并叫回原窗口。第 6 轮的 L6-01 至 L6-05 在本轮代码上全部重跑通过（Linux 测试 53 个、Shared 347 个、预览 86/86、2,020 条文案 0 违禁词、0 处截断）。
+  - L5-02、L5-03 重测 PASS：按运营者方式出包 692 秒，x64 deb 54,358,668、rpm 54,368,764、tar.gz 60,311,210 字节，arm64 deb 48,258,738、rpm 48,268,488、tar.gz 56,363,499 字节；独立复审零问题，接受的残留只有 asterlinkd 的 D16 基线与 GUI 的 `Mihomo`；私有目录 108 个 Go 模块与 18 个 .NET 包均有许可证；三种格式 19 个文件逐字节相同；deb `Depends: systemd (>= 239)`，rpm `Requires: systemd >= 239`，没有 Suggests。12 个矩阵任务（10 个发行版，Rocky 9 与 Ubuntu 24.04 另跑 arm64）里，apt `--no-install-recommends`、dnf `install_weak_deps=False`、zypper `--no-recommends` 不装推荐依赖时已安装包集合只多出 `asterlink`。
+  - 真实 GNOME、KDE（Wayland）的托盘、窗口、桌面注销与 polkit 放行 BLOCKED（无实机），补测 R-08；fcitx5、IBus 中文输入与 HiDPI 显示器 BLOCKED（无实机），补测 R-09。睡眠与唤醒（PrepareForSleep）只有单元级覆盖，容器里没有 logind 的睡眠信号，并入 R-08。
+- **偏离计划的地方**（正文已改的在括号里注明）：
+  - 弱依赖比计划多了五个库（第 2 节的技术选型表与 9.2 已改）：界面框架在运行时加载 libXrandr、libXi、libXcursor、libXext、libXfixes；缺 libXrandr 时它只认一块名为 Default、缩放为 1 的屏幕，HiDPI 永远不生效。Fedora 的最小桌面正好缺 libXrandr、libXcursor、libXfixes，CI 由此发现。它们仍是推荐依赖，服务器不装推荐依赖时不受影响（L5-03）。
+  - 发布审计基线新增 GUI 内的 `Mihomo` 一条（与 Windows 相同的决定），请审阅。
+  - 升级检测用轮询（2 秒）而不是 inotify：包管理器替换文件的方式各不相同（重命名、先删后建），轮询对三种包和 tar 安装都可靠。
+- **CI 发现并已修复的问题**（都在测试侧，除弱依赖一项）：
+  - 在 sudo 下运行的任务里 dotnet 首次运行失败：.NET 10 把用户级命名互斥量放在 `$XDG_RUNTIME_DIR`，sudo -E 仍指向 runner 用户不存在的目录；发布时给 dotnet 私有的运行目录。
+  - 测试机内是模拟网络，连不到发行版镜像：推荐的包在构建镜像时只下载进包管理器缓存，安装时仍由 apt、dnf 自己解析。
+  - Fedora 基础系统自带能画中文的 Droid Sans Fallback，对照组测不出缺字：镜像构建时移除所有含 U+4E2D 的字体，留下时构建失败。
+  - Fedora 的无障碍总线缺 gsettings-desktop-schemas 时崩溃、AT-SPI 的 Python 绑定缺 DBus 类型库、没有 ScreenReaderEnabled 属性：分别补包或容忍。
+  - Xvfb 在最后一个客户端离开时会重置并清空显示器资源，写入的 `Xft.dpi` 随即消失（xrdb 看似无效也是这个原因）：Xvfb 加 `-noreset`。
+  - rpm 元数据检查把 5048（推荐项的标志）当成 Suggests；Suggests 是 5049。
+  - 与本轮无关、重跑即通过的偶发失败：后端 race 任务 `TestCoreOnlineLeasesEndToEnd` 的换服务器子项一次；Android 单测、发布打包（Maven 下载失败）、计费验收 B01-n2 各一次；openSUSE 的 gpg-agent 一次。
+- **已知限制与建议**：
+  - Wayland 下合成器可能拒绝把已有窗口提到前台（防止抢焦点），单实例时窗口至少会出现在任务栏；以 R-08 为准。
+  - 发布包从约 16 MB 增至约 54 MB（x64 deb），主要是自包含的 .NET 运行时与界面框架；服务器用户也会下载这部分，这是 D6“一个包”的代价。
+  - 用户级文件（`~/.config/asterlink/`、密钥环条目）卸载时无法从系统脚本删除，`docs/linux-release.md` 已说明。
+- **下一轮注意事项**：
+  - 第 8 轮：桌面阶段已经覆盖了 deb、rpm 的安装、升级、卸载与窗口，可直接复用；`package_suite.DESKTOP_SETUP` 的“预先下载推荐依赖、移除中文字体”只服务测试，不要带进正式文档的安装步骤。
+  - CI 的 package 任务现在含两次 GUI 发布，约 12 分钟出包；package-matrix 的上限为 70 分钟。

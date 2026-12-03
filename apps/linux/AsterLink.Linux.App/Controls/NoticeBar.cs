@@ -1,5 +1,6 @@
 using System.Windows.Input;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 
@@ -36,7 +37,12 @@ public sealed class NoticeBar : TemplatedControl
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == TextProperty) IsVisible = !string.IsNullOrEmpty(Text);
+        if (change.Property == TextProperty)
+        {
+            IsVisible = !string.IsNullOrEmpty(Text);
+            // Assistive technology announces the notice as one item (its sentence), as it shows it.
+            AutomationProperties.SetName(this, Text ?? "");
+        }
         else if (change.Property == KindProperty) UpdateKind();
         if (change.Property == ActionTextProperty || change.Property == CommandProperty) HasAction = !string.IsNullOrEmpty(ActionText) && Command is not null;
     }

@@ -21,6 +21,12 @@ name: Linux client CI
 # its words, the copy rules and no clipping (L6-02), the real window on a virtual display with and without a Secret Service and
 # against a real gnome-keyring (L6-03), the brand and copy guards (L6-04), and the installed window in the systemd container of
 # round 4, driven through the accessibility bus against the real backend: sign-in, connect, traffic, disconnect, tray (L6-05).
+# Round 7 puts the desktop app into the packages with its menu entry and icons, its display libraries and CJK font only as
+# weak dependencies (docs/linux-ui.md, docs/linux-release.md): on Ubuntu 24.04 (deb) and Fedora (rpm) the package matrix also
+# installs it as a desktop user does and starts it from the menu entry on a virtual display (tray, close to tray, one window,
+# no panel, no missing glyph in Chinese, 150 %, the update while the window is open, removal: L7-01, L7-02, L7-03, L7-05); the
+# installed-window job adds the window's end (killed or logged out: the lease is released on the backend, L7-04), attaching to
+# a command-line session, a second user and one window per user.
 
 on:
   pull_request:
@@ -367,7 +373,7 @@ jobs:
   package:
     name: Linux release packages deb, rpm, tar.gz for amd64 and arm64, signed rpm, release audit (L5-02)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -378,6 +384,9 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: native/core/go.sum
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: apps/linux/global.json
       - name: Foundation and package suites (release env, rpm signed with a throw-away key, independent re-audit)
         run: python3 scripts/test-native-linux.py --suite foundation --suite package --out artifacts/native-linux/package --report artifacts/native-linux/package-results.json
       - uses: actions/upload-artifact@v4
@@ -405,7 +414,7 @@ jobs:
           - distro: 'rocky-9'
             runner: 'ubuntu-24.04-arm'
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
         with:
@@ -419,7 +428,10 @@ jobs:
       - name: Download modules as the runner user
         working-directory: native/core
         run: go mod download
-      - name: Install, preflight, connect at start, upgrade, remove, purge, reinstall, tar.gz flow (L5-01, L5-03)
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: apps/linux/global.json
+      - name: Install, preflight, connect at start, upgrade, remove, purge, reinstall, tar.gz flow (L5-01, L5-03); desktop on Ubuntu 24.04 and Fedora (L7-01/02/03/05)
         run: sudo -E env "PATH=$PATH" python3 scripts/test-native-linux.py --suite package-matrix --distro ${{ matrix.distro }} --out artifacts/native-linux/package-${{ matrix.distro }}-${{ matrix.runner }} --report artifacts/native-linux/package-${{ matrix.distro }}-${{ matrix.runner }}-results.json
       - uses: actions/upload-artifact@v4
         if: always()
@@ -452,6 +464,9 @@ jobs:
         run: |
           (cd native/core && go mod download)
           (cd backend && go mod download)
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: apps/linux/global.json
       - name: Connected through the installed package, sampled every minute (throughput, exact ledger, no leak, memory)
         env:
           SOAK_HOURS: ${{ inputs.soak_hours }}

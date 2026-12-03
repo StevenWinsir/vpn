@@ -61,6 +61,18 @@ public sealed class DaemonPanel : INotifyPropertyChanged
     /// <summary>True while this app's own connection holds a session: the daemon is evidently there, no probe is made.</summary>
     public Func<bool>? SessionActive { get; set; }
 
+    /// <summary>
+    /// The program file of this window was replaced (a newer package was installed, handoff_linux.md L7-05): checked before
+    /// every probe, because the daemon refuses a window whose program no longer exists on disk.
+    /// </summary>
+    public Func<bool>? Replaced { get; set; }
+
+    /// <summary>Starts the newly installed window and ends this one (set by the application; null in the preview).</summary>
+    public Func<Task>? Reopen { get; set; }
+
+    /// <summary>A newer version of this app is installed: the card says so until the window is reopened.</summary>
+    public bool Updated { get; private set; }
+
     /// <summary>Copies a line of text to the clipboard (set by the window); false when the clipboard refused.</summary>
     public Func<string, Task<bool>> CopyText { get; set; } = _ => Task.FromResult(false);
 
@@ -90,7 +102,7 @@ public sealed class DaemonPanel : INotifyPropertyChanged
         DaemonHealth.NoPermission => "请在本机的桌面会话中打开 AsterLink，或将该用户加入 asterlink 用户组后重新登录系统。",
         DaemonHealth.WrongProgram => "请从应用菜单打开已安装的 AsterLink。",
         DaemonHealth.OtherUser => "同一时间只能有一位用户使用。请等对方退出登录后，点击“重新检测”。",
-        DaemonHealth.NeedsReopen => "请退出并重新打开 AsterLink。",
+        DaemonHealth.NeedsReopen => "新版本已经安装，请重新打开 AsterLink 后继续使用。",
         DaemonHealth.Broken => "请稍后点击“重新检测”；如果一直如此，请从官网重新下载安装 AsterLink。",
         _ => "",
     };
@@ -98,7 +110,7 @@ public sealed class DaemonPanel : INotifyPropertyChanged
     /// <summary>The command to type, shown as is (only for a stopped service).</summary>
     public string CommandLine => health == DaemonHealth.NotRunning ? StartCommandLine : "";
     public bool HasCommandLine => CommandLine.Length > 0;
-    public string ActionLabel => HasCommandLine ? "复制命令" : "";
+    public string ActionLabel => HasCommandLine ? "复制命令" : health == DaemonHealth.NeedsReopen && Reopen is not null ? "重新打开" : "";
     public bool HasAction => ActionLabel.Length > 0;
     public bool HasMessage => Message.Length > 0;
     public string Detail => note;
@@ -109,11 +121,19 @@ public sealed class DaemonPanel : INotifyPropertyChanged
 
     public async Task RefreshAsync()
     {
+        if (Updated || Replaced?.Invoke() == true) { MarkUpdated(); return; }
         if (SessionActive?.Invoke() == true) { Apply(new DaemonProbe(DaemonHealth.Ready, Hello)); return; }
         Busy = true;
         try { Apply(await probe()); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { Apply(new DaemonProbe(DaemonHealth.Broken)); }
         finally { Busy = false; }
+    }
+
+    /// <summary>A newer package replaced this window's program: from now on the card asks to reopen, whatever the daemon says.</summary>
+    public void MarkUpdated()
+    {
+        Updated = true;
+        Apply(new DaemonProbe(DaemonHealth.NeedsReopen));
     }
 
     /// <summary>For the design preview: the card in a given state.</summary>
@@ -132,6 +152,13 @@ public sealed class DaemonPanel : INotifyPropertyChanged
 
     private async Task RunActionAsync()
     {
+        if (health == DaemonHealth.NeedsReopen && Reopen is { } reopen)
+        {
+            Busy = true;
+            try { await reopen(); }
+            finally { Busy = false; }
+            return;
+        }
         if (!HasCommandLine) return;
         note = await CopyText(CommandLine) ? "已复制命令" : "无法使用剪贴板，请手动输入上面的命令";
         Raise(string.Empty);

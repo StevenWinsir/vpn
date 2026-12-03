@@ -6,6 +6,8 @@
              x:DataType="app:AppViewModel">
     <!-- The home page: at most one notice, the big connect button and its status, then line, plan and live rate. -->
     <StackPanel>
+        <!-- The command line's session, shown as it is (8.4): leaving the window does not end it. -->
+        <ui:NoticeBar Text="{Binding AttachedText}" Kind="info" Margin="0,0,0,16" AutomationProperties.AutomationId="AttachedSession" />
         <ui:NoticeBar Text="{Binding BlockerText}" Kind="{Binding BlockerKind}" ActionText="{Binding BlockerAction}" Command="{Binding BlockerCommand}"
                       Margin="0,0,0,16" AutomationProperties.AutomationId="DisabledReason" />
         <ui:NoticeBar Text="{Binding FailureText}" Kind="danger" Margin="0,0,0,16" AutomationProperties.AutomationId="LastError" />

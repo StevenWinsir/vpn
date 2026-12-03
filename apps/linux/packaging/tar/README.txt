@@ -8,7 +8,10 @@ Rocky、AlmaLinux、Fedora、openSUSE 请优先使用 .rpm。
 安装（在解压后的文件夹内）：
   sudo ./install.sh
 
-使用：
+桌面：安装后从应用菜单打开 AsterLink。桌面应用需要 X11 图形库和中文字体（例如 Noto Sans CJK），
+大多数桌面系统已经安装；服务器不需要。
+
+命令行：
   asterlink login        登录
   asterlink nodes        查看线路
   asterlink use 1        选择线路

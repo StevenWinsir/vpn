@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "note": "Known binary residue accepted by D16 (handoff_app_standardization.md): the Go runtime's function table and module information keep package paths (github.com/metacubex/mihomo, sing-tun) inside the Core, and the clients decode the IPC field mihomo_revision. Paths are relative to the scanned tree (the .app, the DMG, the Windows stage, the IPA, the APK, the Linux public/ folder; '!' separates an archive from its entry). Only the markers listed may appear in the binaries named; text files may contain none, and the engine revision is allowed nowhere. Changing this file is a review decision.",
+  "note": "Known binary residue accepted by D16 (handoff_app_standardization.md): the Go runtime's function table and module information keep package paths (github.com/metacubex/mihomo, sing-tun) inside the Core, and the clients decode the IPC field mihomo_revision (also inside the Linux desktop app, which embeds the same AsterLink.Shared.dll as the Windows app). Paths are relative to the scanned tree (the .app, the DMG, the Windows stage, the IPA, the APK, the Linux public/ folder; '!' separates an archive from its entry). Only the markers listed may appear in the binaries named; text files may contain none, and the engine revision is allowed nowhere. Changing this file is a review decision.",
   "platforms": {
     "macos": {
       "*Contents/Resources/asterlink-core": ["mihomo", "Mihomo", "MIHOMO", "clash", "Clash", "metacubex", "sing-tun"],
@@ -23,7 +23,8 @@
     },
     "linux": {
       "*asterlinkd": ["mihomo", "Mihomo", "MIHOMO", "clash", "Clash", "metacubex", "sing-tun"],
-      "*asterlink-core": ["mihomo", "Mihomo", "MIHOMO", "clash", "Clash", "metacubex", "sing-tun"]
+      "*asterlink-core": ["mihomo", "Mihomo", "MIHOMO", "clash", "Clash", "metacubex", "sing-tun"],
+      "*usr/lib/asterlink/gui/AsterLink": ["mihomo", "Mihomo"]
     }
   }
 }

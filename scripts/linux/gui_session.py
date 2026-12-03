@@ -11,10 +11,18 @@ AppIndicator extension, KDE Plasma and XFCE provide) and a notification server, 
 
 Commands: wait {id, timeout, showing}, text {id}, set {id, value}, press {id} | press {name_contains}, focus {id},
           tray {} (the registered item and its menu labels), tray_click {label}, tray_activate {}, notifications {},
-          ids {} (every AutomationId on screen), shot {path}, tree {path}, alive {}, close {} (WM_DELETE_WINDOW), quit {}.
+          ids {} (every AutomationId on screen), shot {path}, tree {path}, alive {}, close {} (WM_DELETE_WINDOW), quit {},
+          round 7: second {timeout} (start the app once more, as a menu click would, and report how that start ended),
+          signal {name} (SIGKILL, SIGTERM... to the app: a logout or a crash), exe {} (the app's pid and /proc/<pid>/exe),
+          adopt {timeout} (the app reopened itself after an update: follow the new process of this user).
+
+ASTERLINK_GUI names the program (default: the installed path); the package test passes the Exec line of the installed
+desktop entry, so the window is started exactly as a desktop's application menu starts it.
 """
 import json
 import os
+import shlex
+import signal as signals
 import subprocess
 import sys
 import threading
@@ -26,15 +34,74 @@ gi.require_version('Atspi', '2.0')
 gi.require_version('Gio', '2.0')
 from gi.repository import Atspi, Gio, GLib  # noqa: E402
 
-APP = os.environ.get('ASTERLINK_GUI', '/usr/lib/asterlink/gui/AsterLink')
+APP = shlex.split(os.environ.get('ASTERLINK_GUI', '/usr/lib/asterlink/gui/AsterLink'))
+
+
+class Adopted:
+    """A process this session did not start (the app restarted itself), with the part of Popen the commands use."""
+
+    def __init__(self, pid):
+        self.pid, self.returncode = pid, None
+
+    def poll(self):
+        try:
+            with open('/proc/%d/stat' % self.pid) as stat:
+                alive = stat.read().rsplit(')', 1)[1].split()[0] != 'Z'
+        except OSError:
+            alive = False
+        if not alive and self.returncode is None:
+            self.returncode = 0
+        return None if alive else self.returncode
+
+    def send_signal(self, number):
+        try:
+            os.kill(self.pid, number)
+        except OSError:
+            pass
+
+    def terminate(self):
+        self.send_signal(signals.SIGTERM)
+
+    def kill(self):
+        self.send_signal(signals.SIGKILL)
+
+    def wait(self, timeout=None):
+        deadline = time.time() + (timeout or 0)
+        while self.poll() is None:
+            if timeout is not None and time.time() > deadline:
+                raise subprocess.TimeoutExpired(str(self.pid), timeout)
+            time.sleep(0.2)
+        return self.returncode
+
+
+def own_programs():
+    """pids of this user's processes running the app's program (also when its file was replaced: "(deleted)")."""
+    found = []
+    for entry in os.listdir('/proc'):
+        if not entry.isdigit():
+            continue
+        try:
+            if os.stat('/proc/' + entry).st_uid != os.getuid():
+                continue
+            exe = os.readlink('/proc/%s/exe' % entry)
+        except OSError:
+            continue
+        if exe.split(' (deleted)')[0] == APP[0]:
+            found.append(int(entry))
+    return found
 
 
 def enable_accessibility():
     """What a screen reader does when it starts: org.a11y.Status IsEnabled and ScreenReaderEnabled on the session bus."""
     bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
     for name in ('IsEnabled', 'ScreenReaderEnabled'):
-        bus.call_sync('org.a11y.Bus', '/org/a11y/bus', 'org.freedesktop.DBus.Properties', 'Set',
-                      GLib.Variant('(ssv)', ('org.a11y.Status', name, GLib.Variant('b', True))), None, Gio.DBusCallFlags.NONE, 10000, None)
+        try:
+            bus.call_sync('org.a11y.Bus', '/org/a11y/bus', 'org.freedesktop.DBus.Properties', 'Set',
+                          GLib.Variant('(ssv)', ('org.a11y.Status', name, GLib.Variant('b', True))), None, Gio.DBusCallFlags.NONE, 10000, None)
+        except GLib.Error:
+            # Some at-spi2-core builds (Fedora's) have no ScreenReaderEnabled; IsEnabled alone switches the bridges on.
+            if name == 'IsEnabled':
+                raise
     address = bus.call_sync('org.a11y.Bus', '/org/a11y/bus', 'org.a11y.Bus', 'GetAddress', None, GLib.VariantType('(s)'),
                             Gio.DBusCallFlags.NONE, 10000, None).unpack()[0]
     return bool(address)
@@ -328,7 +395,7 @@ def main():
         answer({'ready': False, 'error': 'accessibility bus: %s' % error.message})
         return 1
     log = open(os.environ.get('ASTERLINK_GUI_LOG', os.devnull), 'w')
-    process = subprocess.Popen([APP], stdout=log, stderr=subprocess.STDOUT)
+    process = subprocess.Popen(APP, stdout=log, stderr=subprocess.STDOUT)
     began = time.time()
     while time.time() - began < 60 and application() is None and process.poll() is None:
         time.sleep(0.5)
@@ -390,6 +457,33 @@ def main():
             elif command == 'close':
                 # The title bar's close button as a window manager delivers it: WM_DELETE_WINDOW to the app's top-level window.
                 answer(close_window())
+            elif command == 'second':
+                began_second = time.time()
+                second = subprocess.run(APP, stdout=log, stderr=subprocess.STDOUT, timeout=request.get('timeout', 20))
+                answer({'exit': second.returncode, 'seconds': round(time.time() - began_second, 1), 'first_alive': process.poll() is None})
+            elif command == 'signal':
+                process.send_signal(getattr(signals, request['name']))
+                answer({'ok': True, 'pid': process.pid})
+            elif command == 'exe':
+                try:
+                    exe = os.readlink('/proc/%d/exe' % process.pid)
+                except OSError:
+                    exe = ''
+                answer({'pid': process.pid, 'exe': exe, 'alive': process.poll() is None})
+            elif command == 'adopt':
+                old = process.pid
+                deadline = time.time() + request.get('timeout', 30)
+                fresh = []
+                while time.time() < deadline:
+                    fresh = [pid for pid in own_programs() if pid != old]
+                    if fresh:
+                        break
+                    time.sleep(0.3)
+                if fresh:
+                    process = Adopted(fresh[0])
+                    while time.time() < deadline and application() is None:
+                        time.sleep(0.5)
+                answer({'old': old, 'pid': process.pid, 'adopted': bool(fresh), 'old_alive': old in own_programs(), 'accessible': application() is not None})
             elif command == 'quit':
                 break
             else:

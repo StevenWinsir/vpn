@@ -6,8 +6,10 @@ CGO_ENABLED=0 so that one file runs on every distribution regardless of its C li
 elf_facts() proves that from the file itself instead of trusting the build flags.
 """
 import os
+import shutil
 import struct
 import subprocess
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,6 +29,15 @@ TEST_ONLY_PACKAGES = ('asterlink/core/internal/testapi', 'asterlink/core/interna
 # Build tags per binary. Products carry none. The probe also compiles the gVisor stack, which the product does not
 # include, so that round 1 can measure the gvisor/mixed variants for the round-2 stack choice (docs/linux-tun-probe.md).
 TAGS = {'asterlink-linuxprobe': 'with_gvisor'}
+
+# The desktop app (handoff_linux.md 8.6, round 7): one self-contained .NET program per architecture, packaged at
+# /usr/lib/asterlink/gui/AsterLink (the path the daemon admits as the desktop app). Staged as gui/AsterLink next to the
+# Go binaries.
+GUI_PROJECT = ROOT / 'apps' / 'linux' / 'AsterLink.Linux.App'
+GUI_STAGED = 'gui/AsterLink'
+GUI_RID = {'amd64': 'linux-x64', 'arm64': 'linux-arm64'}
+# Only the public build parameters go into the program (the env file is embedded whole as a resource).
+GUI_ENV_KEYS = ('APP_ENV', 'API_BASE_URL', 'WEBSITE_BASE_URL')
 
 
 def go_env(arch, **extra):
@@ -52,6 +63,60 @@ def go_build(name, arch, target: Path, ldflags='', optimized=True):
         command += ['-ldflags', flags]
     command += ['-o', str(target), './cmd/' + name]
     return subprocess.run(command, cwd=CORE, capture_output=True, text=True, env=go_env(arch))
+
+
+def dotnet():
+    """The dotnet command (PATH, then ~/.dotnet), or None."""
+    found = shutil.which('dotnet')
+    if found:
+        return found
+    home = Path.home() / '.dotnet' / 'dotnet'
+    return str(home) if home.exists() else None
+
+
+def publish_gui(arch, target: Path, version, env_values, timeout=1800):
+    """Publishes the desktop app for linux/<arch> to target (a folder; the program is target/AsterLink). The dependencies
+    are restored in locked mode first, without a runtime identifier: restoring with one would rewrite the lock files of the
+    referenced libraries, which are shared with the Windows app. The publish itself then reuses that restore, never prints
+    debug files and is a CI build (no source paths). Returns (ok, detail)."""
+    dn = dotnet()
+    if not dn:
+        return False, 'the .NET SDK is not installed (apps/linux/global.json)'
+    target = Path(target).resolve()
+    shutil.rmtree(target, ignore_errors=True)
+    with tempfile.TemporaryDirectory(prefix='asterlink-gui-env-') as folder:
+        # A private runtime folder: .NET 10 keeps the files of a user's named mutexes (the SDK's first-run migration takes one)
+        # in $XDG_RUNTIME_DIR, which under sudo -E still names the invoking user's /run/user/<uid> (missing on a CI runner).
+        # The same folder serves as $TMPDIR. No build servers stay behind.
+        scratch = Path(folder) / 'tmp'
+        scratch.mkdir(mode=0o700)
+        env = dict(os.environ, DOTNET_CLI_TELEMETRY_OPTOUT='1', AVALONIA_TELEMETRY_OPTOUT='1', DOTNET_NOLOGO='1',
+                   DOTNET_SKIP_FIRST_TIME_EXPERIENCE='1', MSBUILDDISABLENODEREUSE='1', DOTNET_CLI_USE_MSBUILD_SERVER='0',
+                   TMPDIR=str(scratch), XDG_RUNTIME_DIR=str(scratch))
+        env_file = Path(folder) / 'asterlink-build.env'
+        env_file.write_text(''.join('%s=%s\n' % (key, env_values[key]) for key in GUI_ENV_KEYS), encoding='utf-8')
+        restore = subprocess.run([dn, 'restore', str(GUI_PROJECT), '--locked-mode', '--nologo'], capture_output=True, text=True,
+                                 env=env, timeout=timeout)
+        if restore.returncode != 0:
+            return False, 'locked-mode restore failed: ' + _ends(restore.stdout + restore.stderr)
+        built = subprocess.run([dn, 'publish', str(GUI_PROJECT), '-c', 'Release', '-r', GUI_RID[arch], '--no-restore', '-o', str(target),
+                                '--nologo', '-p:AsterLinkEnvFile=%s' % env_file, '-p:Version=%s' % version, '-p:CI=true',
+                                '-p:DebugType=none', '-p:DebugSymbols=false'], capture_output=True, text=True, env=env, timeout=timeout)
+    program = target / 'AsterLink'
+    if built.returncode != 0 or not program.is_file():
+        return False, 'publish failed: ' + _ends(built.stdout + built.stderr)
+    extra = sorted(p.name for p in target.iterdir() if p.name != 'AsterLink')
+    if extra:
+        return False, 'publish left more than the single program: %s' % ', '.join(extra)
+    facts = elf_facts(program)
+    if not facts.get('elf') or facts.get('machine') != ELF_MACHINE[arch]:
+        return False, 'the published program is not an ELF for %s' % arch
+    return True, '%s, %d bytes' % (GUI_RID[arch], program.stat().st_size)
+
+
+def _ends(text, head=700, tail=1100):
+    """The start (where an unhandled exception names itself) and the end of a long tool output."""
+    return text if len(text) <= head + tail else text[:head] + ' [...] ' + text[-tail:]
 
 
 def elf_facts(path: Path):
