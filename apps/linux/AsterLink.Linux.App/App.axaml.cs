@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using AsterLink.Linux.Platform;
 using AsterLink.Shared.Client;
@@ -17,6 +19,16 @@ public partial class App : Application
     private TrayController? tray;
     private IClassicDesktopStyleApplicationLifetime? desktop;
     private bool exiting;
+    private readonly List<IDisposable> resources = [];
+    private DispatcherTimer? updateWatch;
+    private bool updateNotified;
+
+    /// <summary>The one-window lock this process holds (null in the CI modes or without a runtime directory, 8.4).</summary>
+    internal static SingleInstance? Instance { get; set; }
+
+    /// <summary>A later start asked this window to come forward (called on a worker thread).</summary>
+    internal static void ShowFromAnotherStart() =>
+        Dispatcher.UIThread.Post(() => (Current as App)?.ShowWindow());
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
@@ -43,6 +55,8 @@ public partial class App : Application
         }
 
         model.ExitRequested += () => _ = ExitAsync();
+        model.Daemon.Replaced = () => SelfImage.Current.Replaced;
+        model.Daemon.Reopen = () => ExitAsync(reopen: true);
         model.StateChanged += UpdateTray;
         model.PropertyChanged += (_, _) => UpdateTray();
         window.Closing += OnWindowClosing;
@@ -56,8 +70,53 @@ public partial class App : Application
                 tray = new TrayController(this, ShowWindow, ToggleConnection, () => _ = ExitAsync());
                 UpdateTray();
             }
+            if (await SleepSignals.WatchAsync(OnSleep) is { } watch) resources.Add(watch);
         };
+        WatchForUpdate();
+        HandleTermination();
         window.Show();
+    }
+
+    /// <summary>
+    /// The end of the desktop session (logind sends SIGTERM, a terminal SIGHUP or SIGINT): the same orderly exit as "退出",
+    /// so a held session is settled by this window before the daemon sees the connection close (it would settle it anyway, 8.4).
+    /// </summary>
+    private void HandleTermination()
+    {
+        foreach (var signal in new[] { PosixSignal.SIGTERM, PosixSignal.SIGHUP, PosixSignal.SIGINT })
+        {
+            resources.Add(PosixSignalRegistration.Create(signal, context =>
+            {
+                context.Cancel = true;
+                Dispatcher.UIThread.Post(() => _ = ExitAsync());
+            }));
+        }
+    }
+
+    /// <summary>The machine woke up: read the session at once (the daemon disconnected it before sleeping, 5.10).</summary>
+    private void OnSleep(bool sleeping)
+    {
+        if (!sleeping) Dispatcher.UIThread.Post(() => _ = model?.SyncAsync(force: true));
+    }
+
+    /// <summary>
+    /// A newer package replaces the program while this window runs (L7-05): the window says so and offers to reopen; when it
+    /// is hidden in the tray, one notification says it.
+    /// </summary>
+    private void WatchForUpdate()
+    {
+        updateWatch = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        updateWatch.Tick += (_, _) =>
+        {
+            if (model is null || exiting || !SelfImage.Current.Replaced) return;
+            model.NoteUpdate();
+            if (updateNotified) return;
+            updateNotified = true;
+            updateWatch.Stop();
+            if (window is { IsVisible: false })
+                _ = DesktopNotifications.SendAsync("AsterLink 已更新", "请重新打开 AsterLink 以使用新版本。");
+        };
+        updateWatch.Start();
     }
 
     /// <summary>The real parts: the build's own parameters, asterlinkd, the Secret Service, the per-user preferences.</summary>
@@ -87,7 +146,7 @@ public partial class App : Application
 
     // ---- window and tray -------------------------------------------------------------------------------------------
 
-    private void ShowWindow()
+    internal void ShowWindow()
     {
         if (window is null) return;
         window.Show();
@@ -119,7 +178,7 @@ public partial class App : Application
 
     private async Task CloseWithoutTrayAsync()
     {
-        if (model is { IsLive: true } && !await model.Confirm("退出将断开连接。确定退出 AsterLink 吗？", "退出")) return;
+        if (model is { ClosingDisconnects: true } && !await model.Confirm("退出将断开连接。确定退出 AsterLink 吗？", "退出")) return;
         await ExitAsync();
     }
 
@@ -138,14 +197,27 @@ public partial class App : Application
             connected ? model.DisconnectCommand.CanExecute(null) : model.ConnectCommand.CanExecute(null), connected);
     }
 
-    /// <summary>"退出": disconnect, settle the last usage (bounded), end the session this window held, then leave.</summary>
-    private async Task ExitAsync()
+    /// <summary>
+    /// "退出": disconnect, settle the last usage (bounded), end the session this window held, then leave. A command-line
+    /// session this window only showed is left as it is. With <paramref name="reopen"/> (after an update) the newly installed
+    /// program is started once this window has let go of its session and of the one-window lock.
+    /// </summary>
+    private async Task ExitAsync(bool reopen = false)
     {
         if (exiting) return;
         exiting = true;
-        if (window is not null && model is { IsLive: true }) ShowWindow(); // show why it takes a moment
+        updateWatch?.Stop();
+        if (window is not null && model is { ClosingDisconnects: true }) ShowWindow(); // show why it takes a moment
         try { await model!.ShutdownAsync(); }
         catch (Exception) { /* the daemon ends the session when this connection closes */ }
+        Instance?.Dispose();
+        Instance = null;
+        if (reopen && SelfImage.Current.Path is { } program)
+        {
+            try { Process.Start(new ProcessStartInfo(program) { UseShellExecute = false })?.Dispose(); }
+            catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException) { /* the menu entry still works */ }
+        }
+        foreach (var resource in resources) resource.Dispose();
         tray?.Dispose();
         window?.Close();
         desktop?.Shutdown(0);
@@ -153,14 +225,24 @@ public partial class App : Application
 
     // ---- CI mode -------------------------------------------------------------------------------------------------------
 
-    /// <summary>The window really opened: report what was observed (size, scheme, desktop facilities), then exit.</summary>
+    /// <summary>
+    /// The window really opened: report what was observed (size, scale, scheme, desktop facilities, and with --glyph-text
+    /// which characters no installed font draws), then exit.
+    /// </summary>
     private async Task FinishSelfTestAsync(string path)
     {
         await Task.Delay(500);
         await model!.StartAsync();
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        var args = desktop?.Args ?? [];
+        var glyphs = Options.Value(args, "--glyph-text") is { } textFile ? GlyphCheck.Run(this, textFile) : null;
+        if (Options.Value(args, "--hold") is { } hold && int.TryParse(hold, out var seconds)) await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(seconds, 0, 60)));
         var report = new
         {
+            scaling = window!.RenderScaling,
+            desktop_scaling = window.DesktopScaling,
+            glyphs,
+            lang = Environment.GetEnvironmentVariable("LANG") ?? "",
             rendered = window!.IsVisible && window.Bounds.Width > 0,
             width = Math.Round(window.Bounds.Width),
             height = Math.Round(window.Bounds.Height),

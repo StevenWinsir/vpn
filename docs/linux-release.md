@@ -1,4 +1,4 @@
-# Linux 安装包与发布（handoff_linux.md 第 5 轮）
+# Linux 安装包与发布（handoff_linux.md 第 5 轮，第 7 轮加入桌面应用）
 
 本文说明 Linux 服务器 / 命令行版的三种安装包（.deb、.rpm、.tar.gz）怎样生成、装到哪里、安装 / 升级 / 卸载时做什么，以及发布前的审计和私有目录。守护进程见 `docs/linux-daemon.md`，命令行见 `docs/linux-cli.md`。验收证据见 handoff_linux.md 第 14 节第 5 轮记录。
 
@@ -13,7 +13,8 @@
 | `apps/linux/packaging/scripts/` | 三种格式共用的维护脚本：`postinstall.sh`、`preremove.sh`、`postremove.sh` |
 | `apps/linux/packaging/tar/` | tar.gz 附带的 `install.sh`、`uninstall.sh`、`README.txt`（`@...@` 字段打包时填入） |
 | `apps/linux/packaging/sysusers/asterlink.conf` | 用户组 `asterlink` 的 sysusers 声明 |
-| `scripts/package-native-linux.py` | 发布脚本：构建两个架构、生成六个包、签名 rpm、写私有目录、审计 |
+| `apps/linux/packaging/desktop/`、`icons/hicolor/` | 桌面应用的菜单项和图标（第 7 轮） |
+| `scripts/package-native-linux.py` | 发布脚本：构建两个架构的 Go 程序并发布桌面应用（`scripts/linux_native.py` 的 `publish_gui`：先以锁定模式还原、不带运行时标识，再按架构发布自包含单文件，不输出调试文件；只把三个公开参数写进程序）、生成六个包、签名 rpm、写私有目录、审计 |
 | `scripts/release_scrub.py` | 审计：能打开 .deb（ar）、.rpm（签名头、头部、xz/gzip cpio）和 .tar.gz，只用 Python 标准库 |
 | `scripts/linux/package_suite.py` | 发行版矩阵（L5-01、L5-03） |
 | `scripts/linux/soak_linux.py` | 安装包浸泡（L5-04） |
@@ -32,12 +33,15 @@
 | `/usr/lib/NetworkManager/conf.d/90-asterlink.conf` | 0644 | 告诉 NetworkManager 不接管 `asterlink*` 网卡 |
 | `/usr/lib/systemd/network/10-asterlink.network` | 0644 | 告诉 systemd-networkd 同样不接管 |
 | `/usr/lib/sysusers.d/asterlink.conf` | 0644 | 用户组 `asterlink` |
+| `/usr/lib/asterlink/gui/AsterLink` | 0755 | 桌面应用（第 7 轮；守护进程只认这个路径的程序为桌面应用） |
+| `/usr/share/applications/vip.asterlink.AsterLink.desktop` | 0644 | 应用菜单项（第 7 轮） |
+| `/usr/share/icons/hicolor/<16…512>x<…>/apps/asterlink.png`、`scalable/apps/asterlink.svg` | 0644 | 图标：9 个尺寸的 PNG 和 SVG（第 7 轮，来自品牌流水线） |
 
 - 系统集成文件全部放在 `/usr/lib`（发行版目录），不放 `/etc`：管理员在 `/etc` 下的同名文件优先，卸载时也不会碰到管理员自己的配置。计划原写的 NM 片段位置随之改到 `/usr/lib/NetworkManager/conf.d/`。
 - 用户组 `asterlink` 安装时创建，不把任何用户加进去；通过 SSH 使用的非 root 用户需要 `sudo usermod -aG asterlink 用户名`（README 和指南说明）。
 - 设备 ID 不由安装脚本生成，守护进程第一次启动时在 `/var/lib/asterlink` 下创建（第 3 轮）。
 - tar.gz 安装另外把 `uninstall.sh` 和两个卸载用维护脚本复制到 `/usr/libexec/asterlink/`。
-- 第 7 轮加入 GUI 时再加 `/usr/lib/asterlink/gui/`、desktop 文件和图标，以及 GUI 的弱依赖。
+- 第 7 轮把桌面应用放进同一个包（D6）：程序、菜单项和图标共 12 个文件，一共 19 个文件。安装和卸载时维护脚本刷新菜单和图标缓存（`update-desktop-database`、`gtk-update-icon-cache`，没有这些工具的服务器上跳过）。
 
 ## 3. 三种包
 
@@ -46,12 +50,13 @@
 | 文件名 | `AsterLink-<版本>-linux-<x64\|arm64>.deb` | 同名 `.rpm` | 同名 `.tar.gz` |
 | 适用 | Ubuntu 22.04/24.04、Debian 12/13 | Rocky / AlmaLinux 8、9，Fedora，openSUSE Leap 16 | 其他使用 systemd 的发行版 |
 | 依赖 | `systemd (>= 239)` | `systemd >= 239` | 安装脚本检查 |
+| 推荐（第 7 轮） | `libx11-6, libice6, libsm6, libfontconfig1, fonts-noto-cjk \| fonts-wqy-microhei, xdg-utils` | `libX11, libICE, libSM, fontconfig`、Noto CJK 字体（富依赖，按发行版的包名依次尝试）、`xdg-utils` | 不安装依赖 |
 | 压缩 | xz | xz | gzip |
 | 签名 | 不签（D8，靠 https 和 SHA-256） | GPG（第 5 节） | 不签 |
 
-- Go 二进制是静态的，不依赖系统库，所以唯一的硬依赖是 systemd。没有推荐依赖或建议依赖（L5-03：`--no-install-recommends` / `install_weak_deps=False` / `--no-recommends` 安装时只多出 asterlink 本身）。
-- 三种包里的七个文件逐字节相同、权限相同（`--suite package` 的 `package.same_content_*` 检查）。
-- 包的元数据：维护者、供应商、打包者都是 `AsterLink`（不写邮箱，见第 9 节的待确认事项）；许可证字段（D10）为 `Copyright AsterLink, see https://www.asterlink.vip/terms`；rpm 的构建主机写 `asterlink`，不暴露构建机名；描述和摘要是中文，只说“AsterLink 客户端（服务器与命令行版）”。
+- Go 二进制是静态的，不依赖系统库，所以唯一的硬依赖是 systemd。桌面应用需要的 X11 客户端库、fontconfig、中文字体和打开网页的工具只是推荐依赖（第 7 轮）：桌面上默认安装时一并装上，服务器用 `--no-install-recommends` / `install_weak_deps=False` / `--no-recommends` 安装时仍然只多出 asterlink 本身（L5-03）。桌面应用是自包含 .NET 程序，不依赖系统的 .NET 或 libicu。
+- 三种包里的 19 个文件逐字节相同、权限相同（`--suite package` 的 `package.same_content_*` 检查）。
+- 包的元数据：维护者、供应商、打包者都是 `AsterLink`（不写邮箱，见第 9 节的待确认事项）；许可证字段（D10）为 `Copyright AsterLink, see https://www.asterlink.vip/terms`；rpm 的构建主机写 `asterlink`，不暴露构建机名；描述和摘要是中文：“AsterLink 客户端（后台服务、命令行与桌面应用）”，说明桌面从应用菜单打开、服务器用命令行，并说明图形库和中文字体是推荐依赖。
 - 可重复构建：文件时间取源码提交时间（或 `SOURCE_DATE_EPOCH`），tar.gz 的属主是 root、gzip 头时间为 0。
 
 ## 4. 维护脚本做什么
@@ -98,7 +103,7 @@ python3 scripts/package-native-linux.py --env-file apps/linux/.env --rpm-signing
 
 | 文件 | 内容 |
 | --- | --- |
-| `THIRD_PARTY_LICENSES.txt` | 两个可执行文件链接的全部第三方模块的许可证 |
+| `THIRD_PARTY_LICENSES.txt` | 两个 Go 程序链接的全部第三方模块的许可证；第 7 轮起还有桌面应用里的 .NET 运行时和 NuGet 包（Avalonia、SkiaSharp、HarfBuzzSharp、Tmds.DBus 等，许可证和第三方声明取自还原的包） |
 | `SOURCE.txt`、源码归档 | 对应源码说明与归档（与 Windows / macOS 同一做法） |
 | `dependencies.cdx.json` | CycloneDX 依赖清单 |
 | `release-info.json` | 版本、渠道、六个包的哈希和大小、签名模式与指纹、源码提交、未结事项 |
@@ -110,13 +115,13 @@ python3 scripts/package-native-linux.py --env-file apps/linux/.env --rpm-signing
 
 ## 7. 发布审计
 
-`release_scrub.py` 的 Linux 扩展打开每个包：deb 的 control 文件和维护脚本、rpm 的头部（摘要、描述、许可证、维护脚本、文件名）、三种包里的每个文件，按 linux 基线扫描引擎和组件名、许可证文本、源码说明、构建路径。Go 二进制内残留的包路径按 D16 记入基线（只有 asterlinkd 有）。私有专属的文件名（许可证、SBOM、录入单……）出现在公开目录或任何包里都算泄漏。`--self-test` 在三种包里各埋一次泄漏，审计必须全部发现。
+`release_scrub.py` 的 Linux 扩展打开每个包：deb 的 control 文件和维护脚本、rpm 的头部（摘要、描述、许可证、维护脚本、文件名）、三种包里的每个文件，按 linux 基线扫描引擎和组件名、许可证文本、源码说明、构建路径。Go 二进制内残留的包路径按 D16 记入基线（只有 asterlinkd 有）。桌面应用内嵌与 Windows 相同的 AsterLink.Shared.dll，其中 IPC 字段名 `MihomoRevision` 按 Windows 的同一决定记入基线（只允许 `mihomo` / `Mihomo`）；.NET 运行时自身的 `Xslt_ScriptAndExtensionClash` 不是引擎残留，按词首规则不计。私有专属的文件名（许可证、SBOM、录入单……）出现在公开目录或任何包里都算泄漏。`--self-test` 在三种包里各埋一次泄漏，审计必须全部发现。
 
 `scripts/test-app-copy.py` 另外检查 nfpm.yaml 的中文描述和元数据、维护脚本与 tar 脚本的提示（必须是中文）和 README。
 
 ## 8. tar.gz
 
-解压后的文件夹：`files/`（与 deb、rpm 相同的七个文件）、`scripts/`（维护脚本）、`install.sh`、`uninstall.sh`、`README.txt`。
+解压后的文件夹：`files/`（与 deb、rpm 相同的 19 个文件）、`scripts/`（维护脚本）、`install.sh`、`uninstall.sh`、`README.txt`。
 
 `sudo ./install.sh` 依次检查，任何一项不满足就用中文说明原因并退出 1，不改动系统：
 

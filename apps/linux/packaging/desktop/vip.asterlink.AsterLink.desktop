@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=AsterLink
+GenericName=AsterLink 客户端
+Comment=登录账户，选择线路，一键连接
+Exec=/usr/lib/asterlink/gui/AsterLink
+Icon=asterlink
+Terminal=false
+Categories=Network;
+Keywords=AsterLink;线路;连接;
+StartupWMClass=AsterLink
+StartupNotify=false

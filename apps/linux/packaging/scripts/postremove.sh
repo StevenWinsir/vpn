@@ -28,6 +28,19 @@ if [ -d /run/systemd/system ]; then
         networkctl reload >/dev/null 2>&1 || true
     fi
 fi
+# The desktop app's menu entry and icons are gone: the menu and icon caches forget them (where the desktop tools exist).
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+fi
+if [ -d /usr/share/icons/hicolor ]; then
+    touch /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    for cache in gtk-update-icon-cache gtk4-update-icon-cache; do
+        if command -v "$cache" >/dev/null 2>&1; then
+            "$cache" -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+            break
+        fi
+    done
+fi
 if [ "$purge" = yes ]; then
     rm -rf /var/lib/asterlink
     if getent group asterlink >/dev/null 2>&1; then

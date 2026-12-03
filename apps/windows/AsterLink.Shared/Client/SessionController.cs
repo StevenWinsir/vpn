@@ -105,6 +105,20 @@ public sealed class SessionController
     /// </summary>
     public Func<bool>? AutomaticSignInAllowed { get; set; }
 
+    /// <summary>
+    /// Asked once at launch, before any automatic sign-in (null: never). The Linux app says yes when the same user already
+    /// has a session the command line started (a resident session, handoff_linux.md 8.4): the window then shows that session
+    /// instead of signing in again, and leaving the window never ends it. Windows and macOS start a fresh Core per window, so
+    /// they leave this unset.
+    /// </summary>
+    public Func<bool>? AttachAllowed { get; set; }
+
+    /// <summary>
+    /// This window shows a session another front end started (see <see cref="AttachAsync"/>): closing the window neither
+    /// disconnects nor signs out, and the session's own end is never followed by a silent re-login from here.
+    /// </summary>
+    public bool Attached { get; private set; }
+
     public static CoreSnapshot EmptySnapshot { get; } = new() { State = "signed_out" };
 
     public Uri WebsiteBase => environment.WebsiteBase;
@@ -146,6 +160,7 @@ public sealed class SessionController
         Phase = AppPhase.SignedOut;
         Raise();
 
+        if (AttachAllowed?.Invoke() == true && await AttachAsync().ConfigureAwait(true)) return;
         if (Email.Length == 0 || AutomaticSignInAllowed?.Invoke() == false) return;
         string? saved;
         try { saved = credentials.Read(AccountFor(Email)); }
@@ -160,6 +175,36 @@ public sealed class SessionController
             RememberPassword = true;
             await SignInAsync(Email, saved, remember: true, automatic: true).ConfigureAwait(true);
         }
+    }
+
+    /// <summary>
+    /// Shows the session the service already has (started by another front end of the same user) without signing in:
+    /// one snapshot read; true when there was a session to show. Nothing is persisted and no password is touched.
+    /// </summary>
+    public async Task<bool> AttachAsync()
+    {
+        if (Phase != AppPhase.SignedOut || Busy) return false;
+        var version = ++operationVersion;
+        CoreSnapshot latest;
+        try
+        {
+            await client.StartAsync().ConfigureAwait(true);
+            latest = await client.ReadSnapshotAsync().ConfigureAwait(true);
+        }
+        catch (Exception error) when (IsTransportFailure(error) || error is IpcCommandException)
+        {
+            return false;
+        }
+        if (version != operationVersion || Phase != AppPhase.SignedOut || Busy || latest.State == "signed_out") return false;
+        ServiceProblem = null;
+        Message = null;
+        Snapshot = latest;
+        if (latest.User?.Email is { Length: > 0 } email) Email = email;
+        Phase = AppPhase.SignedIn;
+        Attached = true;
+        StartPolling();
+        Raise();
+        return true;
     }
 
     /// <summary>Start-up found the privileged service not ready (the card says why): go to the login page and wait for it.</summary>
@@ -215,6 +260,7 @@ public sealed class SessionController
                 return;
             }
             Phase = AppPhase.SignedIn;
+            Attached = false;
             Persist(email, password, remember);
             // Only a deliberate sign-in re-arms the single silent re-login, so a server that keeps
             // expiring sessions cannot make the app hammer the login endpoint.
@@ -290,6 +336,7 @@ public sealed class SessionController
         operationVersion++;
         var key = AccountFor(Snapshot.User?.Email is { Length: > 0 } known ? known : Email);
         Phase = AppPhase.SignedOut;
+        Attached = false;
         Raise();
         try { Snapshot = await client.LogoutAsync().ConfigureAwait(true); }
         catch (Exception error) when (IsTransportFailure(error) || error is IpcCommandException) { Snapshot = EmptySnapshot; }
@@ -300,11 +347,14 @@ public sealed class SessionController
         Raise();
     }
 
-    /// <summary>Normal app exit: stop and settle, but keep a password the user chose to remember.</summary>
+    /// <summary>
+    /// Normal app exit: stop and settle, but keep a password the user chose to remember. An attached session (started by
+    /// another front end) is left exactly as it is: connected stays connected.
+    /// </summary>
     public async Task ShutdownAsync()
     {
         StopPolling();
-        if (Phase == AppPhase.SignedIn && Snapshot.State is "connected" or "connecting" or "preparing")
+        if (Phase == AppPhase.SignedIn && !Attached && Snapshot.State is "connected" or "connecting" or "preparing")
         {
             try
             {
@@ -468,6 +518,7 @@ public sealed class SessionController
     {
         StopPolling();
         Phase = AppPhase.SignedOut;
+        Attached = false;
         Snapshot = EmptySnapshot;
         Message = "连接已中断，请重新登录";
         Raise();
@@ -477,6 +528,7 @@ public sealed class SessionController
     {
         StopPolling();
         Phase = AppPhase.SignedOut;
+        Attached = false;
         Snapshot = EmptySnapshot;
         Message = "已取消连接，请重新登录";
         Raise();
@@ -494,10 +546,14 @@ public sealed class SessionController
         // The Core ended the session (expired, revoked, plan changed).
         StopPolling();
         Phase = AppPhase.SignedOut;
+        // A session this window only attached to belongs to the front end that started it (the command line signs in again
+        // by itself when its account is remembered): a password saved here must not replace it.
+        var attached = Attached;
+        Attached = false;
         Message = latest.LastError?.Message is { Length: > 0 } text ? text : "登录已失效，请重新登录";
         var code = latest.LastError?.Code ?? "";
         Raise();
-        if (!code.StartsWith("native_session_", StringComparison.Ordinal) || autoRelogins >= 1) return;
+        if (attached || !code.StartsWith("native_session_", StringComparison.Ordinal) || autoRelogins >= 1) return;
         string? saved;
         try { saved = credentials.Read(AccountFor(Email)); }
         catch (CredentialStoreException) { return; }

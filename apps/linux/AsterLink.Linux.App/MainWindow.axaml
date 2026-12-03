@@ -59,6 +59,8 @@
                             <ui:Labeled Icon="{StaticResource IconRefresh}" Text="刷新" />
                         </Button>
                     </Grid>
+                    <ui:NoticeBar Text="{Binding UpdateNotice}" Kind="warning" ActionText="{Binding UpdateAction}" Command="{Binding ReopenCommand}"
+                                  Margin="0,0,0,16" AutomationProperties.AutomationId="UpdateNotice" />
                     <ui:NoticeBar Text="{Binding Banner}" Kind="warning" Margin="0,0,0,16" AutomationProperties.AutomationId="Banner" />
                     <views:ConnectView IsVisible="{Binding PageConnect}" />
                     <views:LinesView IsVisible="{Binding PageNodes}" />

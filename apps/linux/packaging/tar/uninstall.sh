@@ -46,7 +46,7 @@ sh "$work/preremove.sh" remove
 for path in $FILES /usr/libexec/asterlink/uninstall.sh /usr/libexec/asterlink/preremove.sh /usr/libexec/asterlink/postremove.sh; do
     rm -f "$path"
 done
-rmdir /usr/libexec/asterlink 2>/dev/null || true
+rmdir /usr/libexec/asterlink /usr/lib/asterlink/gui /usr/lib/asterlink 2>/dev/null || true
 sh "$work/postremove.sh" "$action"
 
 if [ "$action" = purge ]; then

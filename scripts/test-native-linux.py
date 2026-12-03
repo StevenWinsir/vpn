@@ -180,6 +180,18 @@ def run_foundation():
            and re.fullmatch(r'\d+\.\d+\.\d+', packager.app_version()) is not None,
            'nfpm.yaml lists %d files with the modes the matrix checks; every packaging source exists; apps/linux/VERSION %s' % (
                len(listed), packager.app_version()))
+    # Round 7: the desktop app is staged next to the Go binaries and its system needs are weak dependencies only.
+    staged = [src for src, dst, _, kind in packager.contents(description) if dst == str(package_suite.GUI)]
+    weak = {}
+    for fmt in ('deb', 'rpm'):
+        block = re.search(r'(?ms)^  %s:\n(.*?)(?=^  \w|^\S)' % fmt, description.split('overrides:', 1)[1])
+        items = re.search(r'(?ms)^    recommends:\n((?:      - .*\n)+)', block.group(1)) if block else None
+        weak[fmt] = [line.strip()[2:] for line in items.group(1).splitlines() if line.strip()[2:]] if items else []
+        weak[fmt + '_depends'] = re.findall(r'(?m)^      - (systemd.*)$', block.group(1).split('recommends:')[0]) if block else []
+    record('packaging.desktop', staged == ['/stage/gui/AsterLink'] and weak['deb'] == package_suite.WEAK['deb'] and weak['rpm'] == package_suite.WEAK['rpm']
+           and weak['deb_depends'] == ['systemd (>= 239)'] and weak['rpm_depends'] == ['systemd >= 239'],
+           'the desktop app %s from the stage; deb recommends %s; rpm recommends %s; hard dependencies still only %s / %s' % (
+               staged, weak['deb'], weak['rpm'], weak['deb_depends'], weak['rpm_depends']))
     strip = lambda text: [line for line in text.splitlines() if line and not line.startswith('#')]
     macos = (ROOT / 'apps' / 'macos' / '.env.example').read_text()
     record('env.same_keys_as_macos', strip(macos) == strip((LINUX / '.env.example').read_text()), 'public build values identical to macOS')
@@ -817,9 +829,10 @@ def run_package(args):
                ', '.join(names), release_scrub.summary(accepted)) if not problems else '; '.join(problems[:12]))
     private_names = sorted(p.name for p in private.iterdir())
     record('L5-02.private', not release_scrub.private_problems(private, required) and info.get('rpm_signing') == signing
-           and len(info.get('packages', [])) == 6 and not info.get('modules_without_license_file'),
-           '%s: %s; rpm signing %s (trusted: %s); %d third-party modules, none without a licence file' % (
-               private.name, private_names, info.get('rpm_signing'), info.get('trusted_rpm_signature'), info.get('third_party_modules', 0)))
+           and len(info.get('packages', [])) == 6 and not info.get('modules_without_license_file') and info.get('gui_packages', 0) > 0,
+           '%s: %s; rpm signing %s (trusted: %s); %d third-party modules and %d .NET packages of the desktop app (with its runtime), none '
+           'without a licence' % (private.name, private_names, info.get('rpm_signing'), info.get('trusted_rpm_signature'),
+                                  info.get('third_party_modules', 0), info.get('gui_packages', 0)))
     sheet = (private / download_entry.NAME).read_text(encoding='utf-8') if (private / download_entry.NAME).exists() else ''
     sheet_ok = all(('SHA-256：%s' % packager.sha256(public / n)) in sheet and ('文件大小（字节）：%d' % (public / n).stat().st_size) in sheet
                    for n in names if (public / n).exists())
@@ -836,15 +849,18 @@ def run_package(args):
         deb_files, rpm_files = digest(deb['files']), digest(rpm['files'])
         tar_payload = digest(tar_files, top + 'files/')
         tar_payload = {k.lstrip('/'): v for k, v in tar_payload.items()}
-        record('package.same_content_%s' % arch, deb_files == rpm_files == tar_payload and len(deb_files) == 7,
+        record('package.same_content_%s' % arch, deb_files == rpm_files == tar_payload and len(deb_files) == len(package_suite.OWNED)
+               and sorted('/' + p for p in deb_files) == sorted(package_suite.OWNED),
                '%d files, identical bytes and modes in the deb, the rpm and the tar.gz: %s' % (len(deb_files), sorted(deb_files)))
         control = deb['control'].get('control', '')
         header = rpm['header']
         fields = dict(line.split(': ', 1) for line in control.splitlines() if ': ' in line and not line.startswith(' '))
         requires = [n for n in header.get(1049, []) if not n.startswith('rpmlib(')]
-        record('package.metadata_%s' % arch, fields.get('Depends') == 'systemd (>= 239)' and 'Recommends' not in fields and requires == ['systemd']
-               and header.get(1050, [''])[0] == '239' and header.get(1007) == 'asterlink' and header.get(1014, '').startswith('Copyright AsterLink')
-               and not header.get(5046) and fields.get('Architecture') == arch and header.get(1022) == packager.MACHINE[arch]
+        # Round 7: the desktop app's display libraries, fontconfig, a CJK font and the web-page opener are recommended, never required.
+        record('package.metadata_%s' % arch, fields.get('Depends') == 'systemd (>= 239)' and fields.get('Recommends') == ', '.join(package_suite.WEAK['deb'])
+               and requires == ['systemd'] and header.get(1050, [''])[0] == '239' and header.get(1007) == 'asterlink'
+               and header.get(1014, '').startswith('Copyright AsterLink') and list(header.get(5046) or []) == package_suite.WEAK['rpm']
+               and not header.get(5048) and 'Suggests' not in fields and fields.get('Architecture') == arch and header.get(1022) == packager.MACHINE[arch]
                and sorted(deb['control']) == ['control', 'md5sums', 'postinst', 'postrm', 'prerm'],
                'deb Depends %r, Recommends %r; rpm Requires %s >= %s, Recommends %s, License %r, build host %r, arch %s/%s; maintainer scripts %s' % (
                    fields.get('Depends'), fields.get('Recommends'), requires, header.get(1050, ['?'])[0], header.get(5046) or 'none',

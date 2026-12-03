@@ -15,12 +15,13 @@ public sealed class ViewModelTests
         public AppViewModel Model { get; }
         public List<string> Asked { get; } = [];
         public bool Answer { get; set; }
+        public DaemonProbe Probe { get; set; }
 
         public Rig(DaemonProbe? daemon = null, bool keyring = true, bool tray = true, string? rememberedEmail = null)
         {
             Harness = new Harness(rememberedEmail);
-            var probe = daemon ?? new DaemonProbe(DaemonHealth.Ready, Hello());
-            var parts = new AppParts(Harness.Session, null, Harness.Preferences, new DaemonPanel(() => Task.FromResult(probe)),
+            Probe = daemon ?? new DaemonProbe(DaemonHealth.Ready, Hello());
+            var parts = new AppParts(Harness.Session, null, Harness.Preferences, new DaemonPanel(() => Task.FromResult(Probe)),
                 () => Task.FromResult(keyring ? VaultStatus.Ready : VaultStatus.Missing), () => Task.FromResult(tray));
             Model = new AppViewModel(parts)
             {
@@ -67,16 +68,95 @@ public sealed class ViewModelTests
     }
 
     [Fact]
-    public async Task A_command_line_session_of_the_same_user_is_never_replaced_silently()
+    public async Task A_command_line_session_of_the_same_user_is_shown_as_it_is_and_outlives_the_window()
     {
         var rig = new Rig(new DaemonProbe(DaemonHealth.Ready, Hello("resident", 1000)), rememberedEmail: "user@example.com");
+        rig.Harness.Credentials.Items[rig.Harness.Key("user@example.com")] = "saved";
+        rig.Harness.Script(Replies.Plan(state: "connected", selected: Replies.NodeA, configReady: true));
+        await rig.Model.StartAsync();
+        Assert.True(rig.Model.IsSignedIn);
+        Assert.True(rig.Model.IsAttached);
+        Assert.Contains("由命令行登录", rig.Model.AttachedText);
+        Assert.Empty(rig.Harness.Transport.Commands(IpcCommands.Login));
+        Assert.False(rig.Model.ClosingDisconnects);
+
+        await rig.Model.ShutdownAsync();
+        Assert.Empty(rig.Harness.Transport.Commands(IpcCommands.Disconnect));
+        Assert.Empty(rig.Harness.Transport.Commands(IpcCommands.Logout));
+    }
+
+    [Fact]
+    public async Task Without_a_tray_the_note_says_the_command_line_session_stays()
+    {
+        var rig = new Rig(new DaemonProbe(DaemonHealth.Ready, Hello("resident", 1000)), tray: false);
+        rig.Harness.Script(Replies.Plan(state: "connected", selected: Replies.NodeA, configReady: true));
+        await rig.Model.StartAsync();
+        Assert.True(rig.Model.IsAttached);
+        Assert.Contains("命令行的登录和连接会保持", rig.Model.BackgroundNote);
+    }
+
+    [Fact]
+    public async Task A_session_another_window_of_the_same_user_holds_is_never_replaced_silently()
+    {
+        var rig = new Rig(new DaemonProbe(DaemonHealth.Ready, Hello("held", 1000)), rememberedEmail: "user@example.com");
         rig.Harness.Credentials.Items[rig.Harness.Key("user@example.com")] = "saved";
         rig.Harness.Script(Replies.Plan());
         await rig.Model.StartAsync();
         Assert.False(rig.Model.IsSignedIn);
         Assert.Empty(rig.Harness.Transport.Commands(IpcCommands.Login));
-        Assert.Contains("命令行", rig.Model.ExistingSessionText);
+        Assert.Contains("另一个窗口", rig.Model.ExistingSessionText);
         Assert.True(rig.Model.LoginEnabled);
+    }
+
+    [Fact]
+    public async Task A_signed_out_window_shows_the_command_lines_session_once_it_exists()
+    {
+        var rig = new Rig();
+        rig.Harness.Script(Replies.Plan(), (command, _, _) => Replies.Snapshot(Replies.SignedOut()));
+        await rig.Model.StartAsync();
+        Assert.False(rig.Model.IsSignedIn);
+
+        rig.Probe = new DaemonProbe(DaemonHealth.Ready, Hello("resident", 1000));
+        rig.Harness.Script(Replies.Plan(state: "connected", selected: Replies.NodeA, configReady: true));
+        await rig.Model.SyncAsync(force: true);
+        Assert.True(rig.Model.IsAttached);
+        Assert.Empty(rig.Harness.Transport.Commands(IpcCommands.Login));
+    }
+
+    [Fact]
+    public async Task An_installed_update_asks_to_reopen_on_every_page()
+    {
+        var rig = new Rig();
+        rig.Harness.Script(Replies.Plan());
+        await rig.Model.StartAsync();
+        rig.Model.Email = "user@example.com";
+        await rig.Model.SignInAsync("pw");
+        var reopened = 0;
+        rig.Model.Daemon.Reopen = () => { reopened++; return Task.CompletedTask; };
+        Assert.Equal("", rig.Model.UpdateNotice);
+
+        rig.Model.NoteUpdate();
+        Assert.Contains("已更新", rig.Model.UpdateNotice);
+        Assert.Equal("重新打开", rig.Model.UpdateAction);
+        Assert.Equal(DaemonHealth.NeedsReopen, rig.Model.Daemon.Health);
+        Assert.Equal("重新打开", rig.Model.Daemon.ActionLabel);
+        await rig.Model.Daemon.RefreshAsync(); // the daemon answering normally does not hide it
+        Assert.Equal(DaemonHealth.NeedsReopen, rig.Model.Daemon.Health);
+        rig.Model.ReopenCommand.Execute(null);
+        await Task.Delay(20);
+        Assert.Equal(1, reopened);
+    }
+
+    [Fact]
+    public async Task A_replaced_program_is_seen_before_the_daemon_is_asked()
+    {
+        var rig = new Rig();
+        rig.Model.Daemon.Replaced = () => true;
+        await rig.Model.StartAsync();
+        Assert.Equal(DaemonHealth.NeedsReopen, rig.Model.Daemon.Health);
+        Assert.True(rig.Model.ShowServiceCard);
+        Assert.Contains("新版本", rig.Model.Daemon.Message);
+        Assert.Equal(0, rig.Harness.Transport.Starts);
     }
 
     [Fact]

@@ -35,6 +35,7 @@ public sealed record AppParts(
 public sealed class AppViewModel : INotifyPropertyChanged
 {
     private static readonly TimeSpan ActivationRefreshGap = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan AttachProbeGap = TimeSpan.FromSeconds(5);
 
     private readonly SessionController? session;
     private readonly ILoginPreferences preferences;
@@ -53,6 +54,7 @@ public sealed class AppViewModel : INotifyPropertyChanged
     private VaultStatus vault = VaultStatus.Ready;
     private bool trayAvailable;
     private string lastState = "";
+    private DateTimeOffset lastAttachProbe = DateTimeOffset.MinValue;
 
     public AppViewModel(AppParts parts)
     {
@@ -69,8 +71,10 @@ public sealed class AppViewModel : INotifyPropertyChanged
         if (session is not null)
         {
             session.Changed += OnSessionChanged;
-            // Another front end of this user already holds a session (the command line): opening the window must not replace
-            // it behind the user's back. Attaching to it is round 7 (8.4); until then the user signs in deliberately.
+            // Another front end of this user already holds a session: opening the window must not replace it behind the
+            // user's back. A command-line (resident) session is shown as it is (8.4): the window attaches to it, and leaving
+            // the window leaves it running. Anything else waits for a deliberate sign-in.
+            session.AttachAllowed = () => HasResidentSession;
             session.AutomaticSignInAllowed = () => !HasExistingSession;
             Daemon.BecameReady += () => _ = ContinueAfterDaemonAsync();
         }
@@ -91,6 +95,7 @@ public sealed class AppViewModel : INotifyPropertyChanged
         OpenWebsiteCommand = Async(async _ => await Open(session?.WebsiteBase), _ => session is not null);
         ShowLinesCommand = Sync(_ => SetPage(AppPage.Nodes), _ => true);
         ClearFilterCommand = Sync(_ => { search = ""; filter = LineFilter.All; rows = BuildRows(); Raise(string.Empty); }, _ => true);
+        ReopenCommand = Async(async _ => { if (Daemon.Reopen is { } reopen) await reopen(); }, _ => Daemon.Reopen is not null);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -131,6 +136,7 @@ public sealed class AppViewModel : INotifyPropertyChanged
     public ICommand OpenWebsiteCommand { get; }
     public ICommand ShowLinesCommand { get; }
     public ICommand ClearFilterCommand { get; }
+    public ICommand ReopenCommand { get; }
 
     private Relay Async(Func<object?, Task> execute, Func<object?, bool> canExecute) => Add(new Relay(async p =>
     {
@@ -178,14 +184,44 @@ public sealed class AppViewModel : INotifyPropertyChanged
         if (session is not null) await session.ShutdownAsync();
     }
 
-    /// <summary>The window became active or the machine woke up: nothing cached is trusted (rate-limited).</summary>
+    /// <summary>
+    /// The window became active or the machine woke up: nothing cached is trusted (rate-limited). Signed out, the window
+    /// looks once more whether the command line signed this user in meanwhile, and shows that session (8.4).
+    /// </summary>
     public async Task SyncAsync(bool force)
     {
+        if (session is { Phase: AppPhase.SignedOut, Busy: false } && Daemon.IsReady && !Daemon.Updated)
+        {
+            await TryAttachAsync(force);
+            return;
+        }
         if (session is not { Phase: AppPhase.SignedIn, Busy: false }) return;
         var now = DateTimeOffset.UtcNow;
         if (!force && now - lastRefresh < ActivationRefreshGap) return;
         lastRefresh = now;
         await session.RefreshAsync();
+    }
+
+    private async Task TryAttachAsync(bool force)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (!force && now - lastAttachProbe < AttachProbeGap) return;
+        lastAttachProbe = now;
+        await Daemon.RefreshAsync();
+        if (session is { Phase: AppPhase.SignedOut, Busy: false } && HasResidentSession && await session.AttachAsync())
+        {
+            page = AppPage.Connect;
+            Raise(string.Empty);
+        }
+    }
+
+    /// <summary>A newer package replaced this window's program (L7-05): every page says so and offers to reopen.</summary>
+    public void NoteUpdate()
+    {
+        if (Daemon.Updated) return;
+        Daemon.MarkUpdated();
+        Raise(string.Empty);
+        RequeryCommands();
     }
 
     private async Task RefreshNowAsync()
@@ -299,6 +335,17 @@ public sealed class AppViewModel : INotifyPropertyChanged
 
     /// <summary>The same user is already signed in through another front end (the command line).</summary>
     private bool HasExistingSession => Daemon.Hello is { SessionMode: "held" or "resident" } hello && hello.OwnerUid == hello.CallerUid;
+
+    /// <summary>The same user signed in with the command line (a resident session), which this window may attach to.</summary>
+    private bool HasResidentSession => Daemon.Hello is { SessionMode: "resident" } hello && hello.OwnerUid == hello.CallerUid;
+
+    /// <summary>This window shows the command line's session: leaving the window leaves it signed in and connected (8.4).</summary>
+    public bool IsAttached => IsSignedIn && session?.Attached == true;
+    public string AttachedText => IsAttached ? "由命令行登录。关闭或退出 AsterLink 不会结束这次登录，连接会保持。" : "";
+
+    /// <summary>Shown on every signed-in page once a newer package is installed (the login page shows the service card).</summary>
+    public string UpdateNotice => IsSignedIn && Daemon.Updated ? "AsterLink 已更新，请重新打开以使用新版本。" : "";
+    public string UpdateAction => Daemon.Reopen is not null ? "重新打开" : "";
     public string ExistingSessionText => !IsSignedIn && HasExistingSession && Daemon.IsReady
         ? Daemon.Hello!.SessionMode == "resident" ? "本机已通过命令行登录。在这里登录会替换命令行的登录。" : "AsterLink 已在本机的另一个窗口中登录。在这里登录会替换它。"
         : "";
@@ -503,7 +550,9 @@ public sealed class AppViewModel : INotifyPropertyChanged
 
     public string BackgroundNote => trayAvailable
         ? "关闭窗口后，AsterLink 会继续在系统托盘中运行，连接不会中断。点击托盘中的 AsterLink 图标即可重新打开窗口。"
-        : "当前桌面没有显示托盘图标的位置，关闭窗口即退出 AsterLink；如果正在连接，会先请你确认并断开连接。";
+        : IsAttached
+            ? "当前桌面没有显示托盘图标的位置，关闭窗口即退出 AsterLink；命令行的登录和连接会保持。"
+            : "当前桌面没有显示托盘图标的位置，关闭窗口即退出 AsterLink；如果正在连接，会先请你确认并断开连接。";
 
     public string AccountInitial => UserEmail.Length > 0 ? UserEmail[..1].ToUpperInvariant() : "A";
     public string AccountPlanSummary
@@ -563,6 +612,9 @@ public sealed class AppViewModel : INotifyPropertyChanged
 
     /// <summary>For the design preview: the daemon card in a given state.</summary>
     internal void PreviewDaemonState(DaemonProbe result) => Daemon.ApplyPreview(result);
+
+    /// <summary>Closing ends a connection this window holds (asks first); an attached command-line session goes on.</summary>
+    public bool ClosingDisconnects => IsLive && !IsAttached;
 
     /// <summary>For the design preview: the keyring and the tray as a given desktop has them.</summary>
     internal void PreviewDesktop(VaultStatus keyring, bool tray)

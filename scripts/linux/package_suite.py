@@ -32,6 +32,7 @@ run (the record says so); everything else is the same.
 import importlib.util
 import json
 import os
+import pwd
 import re
 import shutil
 import subprocess
@@ -50,14 +51,29 @@ TEST_KEY = 'RPM-GPG-KEY-asterlink-test.asc'
 CLI = Path('/usr/bin/asterlink')
 DAEMON = Path('/usr/libexec/asterlink/asterlinkd')
 STATE = Path('/var/lib/asterlink')
+GUI = Path('/usr/lib/asterlink/gui/AsterLink')
+DESKTOP_FILE = Path('/usr/share/applications/vip.asterlink.AsterLink.desktop')
+ICON_SIZES = (16, 22, 24, 32, 48, 64, 128, 256, 512)
+ICONS = ['/usr/share/icons/hicolor/%dx%d/apps/asterlink.png' % (n, n) for n in ICON_SIZES] + ['/usr/share/icons/hicolor/scalable/apps/asterlink.svg']
 OWNED = {  # path: mode (the package's files)
     '/usr/libexec/asterlink/asterlinkd': 0o755, '/usr/bin/asterlink': 0o755, '/usr/lib/systemd/system/asterlinkd.service': 0o644,
     '/usr/share/polkit-1/actions/vip.asterlink.daemon.policy': 0o644, '/usr/lib/NetworkManager/conf.d/90-asterlink.conf': 0o644,
     '/usr/lib/systemd/network/10-asterlink.network': 0o644, '/usr/lib/sysusers.d/asterlink.conf': 0o644,
+    # Round 7: the desktop app, its menu entry and its icons.
+    str(GUI): 0o755, str(DESKTOP_FILE): 0o644, **{icon: 0o644 for icon in ICONS},
 }
-# Package names that a desktop dependency would bring (round 7 adds the GUI's weak dependencies; L5-03 keeps them out).
-DESKTOP = re.compile(r'^(lib)?(x11|xcb|xext|xrender|xrandr|xi|xcursor|icu|fontconfig|freetype|gtk|gdk|cairo|pango|wayland|mesa|gl|egl|'
-                     r'fonts?-|google-noto|noto|dejavu|adwaita|harfbuzz|libsecret|gnome|kde|qt)', re.I)
+# The desktop app's weak dependencies exactly as each format states them (apps/linux/packaging/nfpm.yaml, round 7): the X11
+# client libraries, fontconfig, a CJK font and the web-page opener. Nothing else is recommended, and the only hard dependency
+# stays systemd, so a server installed without recommended packages gets none of them (L5-03.no_recommends).
+WEAK = {
+    'deb': ['libx11-6', 'libice6', 'libsm6', 'libfontconfig1', 'fonts-noto-cjk | fonts-wqy-microhei', 'xdg-utils'],
+    'rpm': ['libX11', 'libICE', 'libSM', 'fontconfig', '(google-noto-sans-cjk-fonts or google-noto-sans-cjk-ttc-fonts or google-noto-sans-sc-fonts '
+            'or noto-sans-sc-fonts or noto-sans-cjk-fonts)', 'xdg-utils'],
+}
+# The distributions whose machine also gets a desktop (Xvfb, a session bus, the accessibility bus): the round-7 desktop phase
+# (L7-01 on Ubuntu with the deb, L7-02 on Fedora with the rpm, L7-03 and L7-05 on both).
+DESKTOP_DISTROS = ('ubuntu-24.04', 'fedora')
+DESKTOP_DISPLAY = ':98'
 
 # name: (image, family). Tier 1 of handoff_linux.md section 3 plus openSUSE (L5-01).
 DISTROS = {
@@ -80,6 +96,18 @@ SETUP = {
     'dnf8': 'RUN dnf -y -q install systemd dbus python3.11 iproute nftables procps-ng kmod util-linux shadow-utils findutils gawk >/dev/null '
             '&& ln -sf /usr/bin/python3.11 /usr/local/bin/python3',
     'zypper': 'RUN zypper -n -q install --no-recommends systemd dbus-1 python3 iproute2 nftables procps kmod util-linux shadow findutils gawk >/dev/null',
+}
+# What a desktop machine has before AsterLink comes (round 7): a virtual display and its resource tool, the session bus, the
+# accessibility bus with its Python bindings (the test drives the window as assistive technology does), xdotool and ImageMagick,
+# the desktop-file and icon-cache tools of a desktop, and the Chinese locale. Deliberately NO CJK font and none of the
+# app's recommended packages beyond the X11 client libraries and fontconfig every desktop has: installing AsterLink with its
+# recommendations must bring the font (L7-03 measures the missing glyphs before and after).
+DESKTOP_SETUP = {
+    'deb': 'RUN apt-get install -y -qq --no-install-recommends xvfb xauth x11-xserver-utils dbus-x11 at-spi2-core python3-gi gir1.2-atspi-2.0 '
+           'python3-xlib xdotool imagemagick desktop-file-utils gtk-update-icon-cache locales libx11-6 libice6 libsm6 libfontconfig1 >/dev/null '
+           '&& sed -i "s/^# *zh_CN.UTF-8/zh_CN.UTF-8/" /etc/locale.gen && locale-gen >/dev/null',
+    'dnf': 'RUN dnf -y -q install --setopt=install_weak_deps=False xorg-x11-server-Xvfb xrdb dbus-daemon at-spi2-core python3-gobject python3-xlib '
+           'xdotool ImageMagick desktop-file-utils gtk-update-icon-cache glibc-langpack-zh libX11 libICE libSM fontconfig >/dev/null',
 }
 DOCKERFILE = """FROM {image}
 ENV container=docker
@@ -118,10 +146,15 @@ def build_packages(folder: Path, arch, versions=VERSIONS, formats=None, scratch:
         nfpm = pkg.nfpm_binary()
         values = {'APP_ENV': 'development', 'API_BASE_URL': ds.API_BASE, 'WEBSITE_BASE_URL': 'https://www.asterlink.vip'}
         entries = []
+        linux_native = _module('linux_native', 'linux_native.py')
         for version in versions:
             info, problems = builder.build(scratch / version, (arch,), version, optimized=True, tools=False, env_values=values)
             if problems:
                 raise RuntimeError('build %s: %s' % (version, '; '.join(problems)))
+            # The desktop app at the same version (the daemon admits only its own version) with the same public parameters.
+            ok, detail = linux_native.publish_gui(arch, scratch / version / arch / 'public' / 'gui', version, values)
+            if not ok:
+                raise RuntimeError('desktop app %s: %s' % (version, detail))
             entries += pkg.package_set({arch: scratch / version / arch / 'public'}, folder / version, version, values['WEBSITE_BASE_URL'], nfpm,
                                        signing=signing, formats=formats or pkg.FORMATS, scratch=scratch / ('p-' + version))
         (folder / 'packages.json').write_text(json.dumps(entries, indent=2) + '\n')
@@ -166,7 +199,8 @@ def run_matrix(args, record, linux_native, host_arch, import_results, hand_back_
                                   'cd /tmp && tar xzf /pkg/%s && ./%s/install.sh' % (tar, top)], capture_output=True, text=True, timeout=600)
         record('L5-01.tar_refuses_without_systemd', refused.returncode == 1 and 'systemd' in refused.stderr,
                '%s with a shell as PID 1: install.sh exited %d: %r' % (image, refused.returncode, refused.stderr.strip()[-200:]))
-        dockerfile = DOCKERFILE.format(image=image, setup=SETUP[family])
+        setup = SETUP[family] + ('\n' + DESKTOP_SETUP['deb' if family == 'deb' else 'dnf'] if distro in DESKTOP_DISTROS else '')
+        dockerfile = DOCKERFILE.format(image=image, setup=setup)
         tag = 'asterlink-package:%s' % distro
         built = subprocess.run(['docker', 'build', '-q', '-t', tag, '-'], input=dockerfile, capture_output=True, text=True, timeout=1500)
         if built.returncode != 0:
@@ -194,7 +228,7 @@ def run_matrix(args, record, linux_native, host_arch, import_results, hand_back_
                 return
             script = ('PYTHONDONTWRITEBYTECODE=1 python3 /src/scripts/test-native-linux.py --suite package-machine --distro %s --tools /tools '
                       '--allow-network-changes --out /out/run --report /out/inner-results.json' % distro)
-            inner = subprocess.run(['docker', 'exec', name, 'bash', '-c', script], capture_output=True, text=True, timeout=3000)
+            inner = subprocess.run(['docker', 'exec', name, 'bash', '-c', script], capture_output=True, text=True, timeout=4200)
             (out / 'container.log').write_text(inner.stdout + inner.stderr)
             if not import_results(out / 'inner-results.json', distro, image):
                 record('package.suite', False, 'no results (exit %d): %s' % (inner.returncode, (inner.stdout + inner.stderr)[-1500:]))
@@ -235,6 +269,14 @@ class Manager:
         if self.family == 'zypper':
             return self._run(['zypper', '-n', '-q', 'install', '--no-recommends', str(path)])
         return self._run(['dnf', '-y', '-q', 'install', '--setopt=install_weak_deps=False', str(path)])
+
+    def install_recommended(self, path):
+        """As a desktop user installs it: the distribution's default, recommended packages included."""
+        if self.family == 'deb':
+            return self._run(['apt-get', 'install', '-y', '-q', str(path)], timeout=1800)
+        if self.family == 'zypper':
+            return self._run(['zypper', '-n', '-q', 'install', str(path)], timeout=1800)
+        return self._run(['dnf', '-y', '-q', 'install', '--setopt=install_weak_deps=True', str(path)], timeout=1800)
 
     def upgrade(self, path):
         if self.family in ('dnf', 'dnf8'):
@@ -394,8 +436,9 @@ class Run(ds.Run):
         first = self.package(VERSIONS[0], self.pm.kind)
         hard, weak = self.pm.dependencies(first)
         names = [re.split(r'[\s(<>=]', h)[0] for h in hard]
-        self.record('L5-03.metadata', names == ['systemd'] and not [w for w in weak if DESKTOP.match(w)],
-                    'hard dependencies %s; weak dependencies %s (none is a desktop library or font)' % (hard, weak or 'none'))
+        self.record('L5-03.metadata', names == ['systemd'] and weak == WEAK[self.pm.kind],
+                    'hard dependencies %s; weak dependencies %s (only the desktop app\'s: X11 client libraries, fontconfig, a CJK font, the '
+                    'web-page opener)' % (hard, weak or 'none'))
         before = self.pm.packages()
         began = time.time()
         done = self.pm.install(first)
@@ -562,7 +605,7 @@ class Run(ds.Run):
         # 3. Uninstall (data kept), then uninstall --purge from the unpacked folder (the installed copy is gone).
         removed = run('/usr/libexec/asterlink/uninstall.sh')
         unit = self.unit()
-        left = [p for p in list(OWNED) + ['/usr/libexec/asterlink'] if Path(p).exists()]
+        left = [p for p in list(OWNED) + ['/usr/libexec/asterlink', '/usr/lib/asterlink'] if Path(p).exists()]
         root = self.root_diff()
         self.record('L5-01.tar_uninstall', removed.returncode == 0 and unit.get('LoadState') == 'not-found' and not left and not root
                     and STATE.joinpath('device-id').exists() and self.group(),
@@ -574,6 +617,287 @@ class Run(ds.Run):
             self.record('L5-01.tar_purge_output', False, (purged.stdout + purged.stderr)[-600:])
         shutil.rmtree(work, ignore_errors=True)
         self.clean('L5-01.tar_purge', 'uninstall.sh --purge')
+
+    # ------------------------------------------------------------------------------------------- desktop (round 7)
+    DESKTOP_USER = 'carol'
+    SESSION = Path('/usr/local/lib/al-test/gui_session.py')  # not named after the product: the residue check looks for that name
+
+    def desktop_env(self, user, lang):
+        entry = pwd.getpwnam(user)
+        runtime = Path('/run/user/%d' % entry.pw_uid)
+        runtime.mkdir(parents=True, exist_ok=True)
+        os.chown(runtime, entry.pw_uid, entry.pw_gid)
+        os.chmod(runtime, 0o700)
+        return entry, {'HOME': entry.pw_dir, 'USER': user, 'LOGNAME': user, 'PATH': '/usr/bin:/bin', 'LANG': lang, 'DISPLAY': DESKTOP_DISPLAY,
+                       'XDG_RUNTIME_DIR': str(runtime), 'NO_AT_BRIDGE': '1'}
+
+    def as_user(self, user, command, lang='C.UTF-8', timeout=900, bus=True):
+        entry, env = self.desktop_env(user, lang)
+        prefix = ['setpriv', '--reuid', str(entry.pw_uid), '--regid', str(entry.pw_gid), '--init-groups', '--']
+        return subprocess.run(prefix + (['dbus-run-session', '--'] if bus else []) + [str(c) for c in command], capture_output=True, text=True,
+                              timeout=timeout, env=env, cwd='/')
+
+    def self_test(self, user, program, report, lang, texts=None, shot=None):
+        """The program's own report of one real window (handoff_linux.md L7-03): render scale, the fonts that drew the app's copy
+        and every character no font could draw; with shot, a screenshot of the display while the window is up."""
+        entry, env = self.desktop_env(user, lang)
+        Path(report).unlink(missing_ok=True)
+        command = ['setpriv', '--reuid', str(entry.pw_uid), '--regid', str(entry.pw_gid), '--init-groups', '--', 'dbus-run-session', '--',
+                   str(program), '--self-test', str(report), '--hold', '5'] + (['--glyph-text', str(texts)] if texts else [])
+        log = open(self.desktop_out / ('self-test-%s.log' % Path(report).stem), 'w')
+        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env, cwd='/')
+        if shot:
+            seen = wait_for(lambda: subprocess.run(['xdotool', 'search', '--onlyvisible', '--class', 'AsterLink'], capture_output=True,
+                                                   env=dict(os.environ, DISPLAY=DESKTOP_DISPLAY)).returncode == 0 or process.poll() is not None, 90, step=0.5)
+            if seen and process.poll() is None:
+                time.sleep(2)
+                Path(shot).parent.mkdir(parents=True, exist_ok=True)
+                subprocess.run(['import', '-window', 'root', str(shot)], capture_output=True, env=dict(os.environ, DISPLAY=DESKTOP_DISPLAY))
+        try:
+            process.wait(timeout=180)
+        except subprocess.TimeoutExpired:
+            process.kill()
+        try:
+            return json.loads(Path(report).read_text())
+        except (OSError, ValueError):
+            return {'exit': process.returncode}
+
+    def extract_gui(self, package, target: Path):
+        """The desktop program out of a package, without installing it (the scrub's own readers of deb and rpm)."""
+        import sys
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import release_scrub
+        data = Path(package).read_bytes()
+        parts = release_scrub.deb_parts(data) if str(package).endswith('.deb') else release_scrub.rpm_parts(data)
+        body = next(b for p, _, b in parts['files'] if p.lstrip('./').endswith('usr/lib/asterlink/gui/AsterLink'))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(body)
+        target.chmod(0o755)
+        return target
+
+    def desktop_entry(self):
+        values = {}
+        for line in DESKTOP_FILE.read_text(encoding='utf-8').splitlines():
+            if '=' in line and not line.startswith('#'):
+                key, _, value = line.partition('=')
+                values.setdefault(key.strip(), value.strip())
+        command = ' '.join(word for word in values.get('Exec', '').split() if not re.fullmatch(r'%[fFuUdDnNickvm]', word))
+        return values, command
+
+    @staticmethod
+    def png_size(path):
+        data = Path(path).read_bytes()[:24]
+        if data[:8] != b'\x89PNG\r\n\x1a\n' or data[12:16] != b'IHDR':
+            return None
+        return int.from_bytes(data[16:20], 'big'), int.from_bytes(data[20:24], 'big')
+
+    def weak_satisfied(self):
+        installed = self.pm.packages()
+        missing = []
+        for item in WEAK[self.pm.kind]:
+            names = [n.strip(' ()') for n in re.split(r'\||\bor\b', item)]
+            if not any(n in installed for n in names):
+                missing.append(item)
+        return missing
+
+    def desktop(self):
+        """Round 7 on a desktop machine (Ubuntu with the deb: L7-01; Fedora with the rpm: L7-02; both: L7-03, L7-05): the package
+        installed as a desktop user installs it, its menu entry and icons, the window started from the menu entry's Exec line as a
+        member of the asterlink group, the tray, closing to the tray, one window per user, the window without a panel, the app's copy
+        in Chinese with no missing glyph, 150 % scaling, the update while the window is open, and the removal."""
+        import gui_suite
+        prefix = 'L7-01' if self.pm.kind == 'deb' else 'L7-02'
+        user = self.DESKTOP_USER
+        first, second = self.package(VERSIONS[0], self.pm.kind), self.package(VERSIONS[1], self.pm.kind)
+        work = Path('/var/tmp/al-desktop')
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True)
+        self.desktop_out = self.out / 'desktop'
+        self.desktop_out.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.out, 0o755)
+        os.chmod(self.desktop_out, 0o777)
+        self.SESSION.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / 'scripts' / 'linux' / 'gui_session.py', self.SESSION)
+        os.chmod(self.SESSION, 0o755)
+        gui_suite.DISPLAY = DESKTOP_DISPLAY
+        xvfb = subprocess.Popen(['Xvfb', DESKTOP_DISPLAY, '-screen', '0', '1280x800x24', '-nolisten', 'tcp', '-ac'], stdout=subprocess.DEVNULL,
+                                stderr=open(self.desktop_out / 'xvfb.log', 'w'))
+        self.processes.append(xvfb)
+        if not wait_for(lambda: Path('/tmp/.X11-unix/X%s' % DESKTOP_DISPLAY[1:]).exists() or xvfb.poll() is not None, 20) or xvfb.poll() is not None:
+            self.record('L7.display', False, 'Xvfb did not start: %s' % (self.desktop_out / 'xvfb.log').read_text(errors='replace')[-600:])
+            return
+        subprocess.run(['useradd', '-m', '-s', '/bin/bash', user], capture_output=True)
+        uid = pwd.getpwnam(user).pw_uid
+        try:
+            # 1. Control: the program out of the package on this desktop before AsterLink and its recommended packages are installed.
+            #    The app's own copy (every string of every page, from its design preview) has characters no installed font draws.
+            control = self.extract_gui(first, work / 'control' / 'AsterLink')
+            shutil.chown(work / 'control', user)
+            preview = work / 'preview'
+            preview.mkdir()
+            shutil.chown(preview, user)
+            drawn = self.as_user(user, [control, '--preview', preview], bus=False, timeout=1200)
+            texts = preview / 'texts.json'
+            if drawn.returncode != 0 or not texts.exists():
+                self.record('L7-03.texts', False, 'the design preview of the packaged program did not finish (exit %d): %s' % (
+                    drawn.returncode, (drawn.stdout + drawn.stderr)[-800:]))
+                return
+            strings = sum(len(v) for v in json.loads(texts.read_text(encoding='utf-8')).values())
+            before = self.self_test(user, control, self.desktop_out / 'glyphs-before.json', 'zh_CN.UTF-8', texts,
+                                    shot=self.out / 'shots' / 'desktop-before-fonts.png')
+            glyphs = before.get('glyphs') or {}
+            self.record('L7-03.control_without_font', glyphs.get('missing_count', 0) > 0 and glyphs.get('cjk', 0) > 0,
+                        'the same program on this desktop before installing (no CJK font): %d strings of the app (%d distinct characters, %d '
+                        'CJK) shaped as the window shapes them; %d cannot be drawn (e.g. %s); fonts used %s - the measurement sees tofu when '
+                        'there is tofu' % (strings, glyphs.get('characters', 0), glyphs.get('cjk', 0), glyphs.get('missing_count', 0),
+                                           (glyphs.get('missing') or [])[:4], glyphs.get('families')) if glyphs else 'no report: %s' % before)
+
+            # 2. Installed as a desktop user installs it: the distribution's tool, recommended packages included.
+            installed_before = self.pm.packages()
+            began = time.time()
+            done = self.pm.install_recommended(first)
+            added = sorted(self.pm.packages() - installed_before)
+            fonts = [p for p in added if re.search(r'cjk|wqy|noto-sans-sc', p, re.I)]
+            missing_weak = self.weak_satisfied()
+            self.record(prefix + '.install_recommended', done.returncode == 0 and 'asterlink' in added and fonts and not missing_weak,
+                        '%s with recommended packages: exit %d in %.0f s; added %s; the CJK font %s; every recommendation satisfied: %s' % (
+                            ' '.join(done.args[:3]), done.returncode, time.time() - began, added, fonts or 'NONE',
+                            'yes' if not missing_weak else 'no, missing %s' % missing_weak))
+            if done.returncode != 0:
+                self.record(prefix + '.install_output', False, (done.stdout + done.stderr)[-800:])
+                return
+            subprocess.run(['usermod', '-a', '-G', 'asterlink', user], capture_output=True)
+            self.wait_running(60)
+
+            # 3. The menu entry and the icons.
+            validate = subprocess.run(['desktop-file-validate', str(DESKTOP_FILE)], capture_output=True, text=True)
+            problems = [l for l in (validate.stdout + validate.stderr).splitlines() if 'error' in l.lower() or 'warning' in l.lower()]
+            entry, command = self.desktop_entry()
+            self.record(prefix + '.desktop_entry', validate.returncode == 0 and not problems and command == str(GUI) and os.access(command, os.X_OK)
+                        and entry.get('Icon') == 'asterlink' and entry.get('StartupWMClass') == 'AsterLink' and entry.get('Terminal') == 'false',
+                        'desktop-file-validate %s: exit %d%s; Name %r, Comment %r, Categories %r; Exec %r is the installed program; Icon %r; '
+                        'StartupWMClass %r' % (DESKTOP_FILE.name, validate.returncode, ', %s' % problems if problems else ', no error or warning',
+                                               entry.get('Name'), entry.get('Comment'), entry.get('Categories'), command, entry.get('Icon'),
+                                               entry.get('StartupWMClass')))
+            sizes = {n: self.png_size('/usr/share/icons/hicolor/%dx%d/apps/asterlink.png' % (n, n)) for n in ICON_SIZES}
+            wrong = [n for n, size in sizes.items() if size != (n, n)]
+            svg = Path(ICONS[-1])
+            svg_ok = svg.exists() and b'<svg' in svg.read_bytes()[:400]
+            cache = Path('/usr/share/icons/hicolor/icon-theme.cache')
+            cache_fresh = cache.exists() and cache.stat().st_mtime >= began - 1
+            self.record(prefix + '.icons', not wrong and svg_ok and cache_fresh,
+                        'hicolor %s px PNGs each of their size%s, scalable SVG %s; the icon cache rebuilt by the install (%s)' % (
+                            ', '.join(str(n) for n in ICON_SIZES), '' if not wrong else ' EXCEPT %s (%s)' % (wrong, [sizes[n] for n in wrong]),
+                            'present' if svg_ok else 'MISSING', 'fresh' if cache_fresh else 'not rebuilt'))
+
+            # 4. Started from the menu entry with a desktop panel; the tray; closing keeps it running; one window per user.
+            s = gui_suite.Session(self, user, 'menu', tray=True, script=self.SESSION, log=str(self.desktop_out / 'gui-menu.log'),
+                                  env={'ASTERLINK_GUI': command, 'LANG': 'zh_CN.UTF-8', 'NO_AT_BRIDGE': '0', 'DISPLAY': DESKTOP_DISPLAY})
+            try:
+                form = s.wait('Email', 90)
+                exe = s.call('exe')
+                s.shot('menu-start')
+                self.record(prefix + '.launch', s.hello.get('ready') is True and form.get('found') and form.get('enabled') and exe.get('exe') == str(GUI),
+                            'the Exec line %r started by group member %s on Xvfb %s: %s; the process runs %r; the daemon admitted it and is ready '
+                            '(login form enabled %s)' % (command, user, DESKTOP_DISPLAY, s.hello, exe.get('exe'), form.get('enabled')))
+                tray = s.call('tray').get('tray') or {}
+                labels = [e['label'].replace('_', '') for e in tray.get('entries', [])]
+                s.call('close')
+                time.sleep(3)
+                hidden = not s.call('text', id='Email').get('found')
+                alive = s.call('alive').get('alive')
+                notes = s.call('notifications').get('notifications', [])
+                self.record(prefix + '.tray', '显示窗口' in labels and '退出' in labels and hidden and alive and len(notes) == 1,
+                            'status notifier item registered with the panel: title %r, menu %s; the close button hid the window (%s) and the app '
+                            'kept running (%s) with one notification %s' % (tray.get('title'), labels, hidden, alive,
+                                                                            [(n.get('summary'), n.get('body')) for n in notes]))
+                again = s.call('second', timeout=40)
+                back = s.wait('Email', 20)
+                self.record('L7.single_instance', again.get('exit') == 0 and again.get('seconds', 99) < 15 and again.get('first_alive') and back.get('found'),
+                            'starting the menu entry again while the window is hidden: the second start ended at once (exit %s after %s s), the '
+                            'first window is still the one running (%s) and came back on screen (%s)' % (
+                                again.get('exit'), again.get('seconds'), again.get('first_alive'), back.get('found')))
+                s.shot('zh-CN')
+
+                # 5. L7-05: the newer package arrives while the window is open.
+                old = s.call('exe')
+                upgraded = self.pm.upgrade(second)
+                self.wait_running(60)
+                notice = s.wait('ServiceState', 45, text='AsterLink 已更新')
+                message = s.call('text', id='ServiceMessage')
+                action = s.call('text', id='ServiceAction')
+                s.shot('update-notice')
+                pressed = s.call('press', id='ServiceAction')
+                adopted = s.call('adopt', timeout=45)
+                ready = s.wait('Email', 90)
+                new = s.call('exe')
+                state = self.cli('status')[1]
+                s.shot('reopened')
+                self.record('L7-05.reopen', upgraded.returncode == 0 and notice.get('found') and pressed.get('ok') and adopted.get('adopted')
+                            and not adopted.get('old_alive') and new.get('exe') == str(GUI) and ready.get('found') and ready.get('enabled')
+                            and self.daemon_version() == VERSIONS[1],
+                            '%s -> %s while the window was open (old window pid %s running %r): it said %r / %r with the button %r; pressed: the old '
+                            'window ended (%s) and a new one started (pid %s, %r) which the upgraded daemon (%s, %s) admitted (login form enabled %s)' % (
+                                VERSIONS[0], VERSIONS[1], old.get('pid'), old.get('exe'), notice.get('text') or notice.get('name'),
+                                message.get('text') or message.get('name'), action.get('name') or action.get('text'),
+                                not adopted.get('old_alive'), new.get('pid'), new.get('exe'), self.daemon_version(), state.get('state'), ready.get('enabled')))
+            finally:
+                s.end()
+
+            # 6. Without a panel the window cannot hide in a tray: closing it (signed out, nothing to lose) ends the app.
+            s = gui_suite.Session(self, user, 'no-panel', tray=False, script=self.SESSION, log=str(self.desktop_out / 'gui-no-panel.log'),
+                                  env={'ASTERLINK_GUI': command, 'LANG': 'zh_CN.UTF-8', 'NO_AT_BRIDGE': '0', 'DISPLAY': DESKTOP_DISPLAY})
+            try:
+                form = s.wait('Email', 90)
+                s.call('close')
+                ended = wait_for(lambda: not s.call('alive').get('alive', False), 30)
+                self.record(prefix + '.no_tray', s.hello.get('ready') is True and form.get('found') and ended,
+                            'no status notifier host on this desktop: the window came up (%s) and its close button ended the app (%s) instead of '
+                            'hiding it where nobody could find it' % (form.get('found'), ended))
+            finally:
+                s.end()
+
+            # 7. L7-03: the installed app with the recommended font, in Chinese, at 100 % and at 150 % (Xft.dpi 144).
+            after = self.self_test(user, GUI, self.desktop_out / 'glyphs-after.json', 'zh_CN.UTF-8', texts, shot=self.out / 'shots' / 'desktop-zh-CN-100pct.png')
+            glyphs = after.get('glyphs') or {}
+            self.record('L7-03.no_tofu', glyphs.get('missing_count', 1) == 0 and glyphs.get('cjk', 0) > 0 and after.get('scaling') == 1,
+                        'LANG=zh_CN.UTF-8 with the recommended font installed: %d distinct characters (%d CJK) of the app\'s %d strings, %d cannot be '
+                        'drawn%s; fonts that drew them %s; render scale %s (screenshot shots/desktop-zh-CN-100pct.png)' % (
+                            glyphs.get('characters', 0), glyphs.get('cjk', 0), strings, glyphs.get('missing_count', -1),
+                            ' (%s)' % glyphs.get('missing')[:6] if glyphs.get('missing') else '', glyphs.get('families'), after.get('scaling'))
+                        if glyphs else 'no report: %s' % after)
+            subprocess.run(['xrdb', '-merge'], input='Xft.dpi: 144\n', text=True, capture_output=True, env=dict(os.environ, DISPLAY=DESKTOP_DISPLAY))
+            shot = self.out / 'shots' / 'desktop-zh-CN-150pct.png'
+            scaled = self.self_test(user, GUI, self.desktop_out / 'scale-150.json', 'zh_CN.UTF-8', shot=shot)
+            subprocess.run(['xrdb', '-remove'], capture_output=True, env=dict(os.environ, DISPLAY=DESKTOP_DISPLAY))
+            self.record('L7-03.scale_150', scaled.get('scaling') == 1.5 and scaled.get('rendered') is True and shot.exists() and shot.stat().st_size > 20000,
+                        'Xft.dpi 144 in the display\'s resources (what GNOME and KDE write for 150 %%): the window rendered %s at %sx%s logical pixels with '
+                        'render scale %s; screenshot %s (%d bytes)' % (scaled.get('rendered'), scaled.get('width'), scaled.get('height'),
+                                                                        scaled.get('scaling'), shot.name, shot.stat().st_size if shot.exists() else 0))
+
+            # 8. Removal: the menu entry, the icons and the program leave with the package; the caches forget them.
+            done = self.pm.remove()
+            if self.pm.kind == 'deb':
+                done = self.pm.purge()
+            gone = [p for p in [str(GUI), str(DESKTOP_FILE)] + ICONS + ['/usr/lib/asterlink'] if Path(p).exists()]
+            cache_fresh = cache.exists() and cache.stat().st_mtime >= time.time() - 120
+            self.record(prefix + '.desktop_removed', done.returncode == 0 and not gone and cache_fresh,
+                        '%s: program, menu entry and icons left %s; the icon cache rebuilt by the removal: %s' % (
+                            ' '.join(done.args[:3]), gone or 'none', cache_fresh))
+        finally:
+            for pid_dir in Path('/proc').iterdir():
+                try:
+                    if pid_dir.name.isdigit() and pid_dir.stat().st_uid == uid:
+                        os.kill(int(pid_dir.name), 9)
+                except OSError:
+                    pass
+            time.sleep(1)
+            subprocess.run(['userdel', '-r', user], capture_output=True)
+            shutil.rmtree('/run/user/%d' % uid, ignore_errors=True)
+            shutil.rmtree(work, ignore_errors=True)
+            shutil.rmtree(self.SESSION.parent, ignore_errors=True)
+            xvfb.terminate()
+        self.clean(prefix + '.desktop_purge', 'the desktop user\'s removal of the package (and the test user)')
 
     # ------------------------------------------------------------------------------------------- driver
     def run(self):
@@ -604,6 +928,8 @@ class Run(ds.Run):
             if self.pm.kind == 'deb':
                 phases.append(self.reinstall_after_remove)
             phases += [self.purge, self.tar_flow]
+            if self.distro in DESKTOP_DISTROS:
+                phases.append(self.desktop)
             for phase in phases:
                 try:
                     phase()

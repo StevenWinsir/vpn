@@ -20,6 +20,14 @@ gui-desktop (root INSIDE the throw-away systemd machine of rounds 3-4, with the 
             asks first and then disconnects and quits; the held session ends with the window
   L6-03.plaintext / L6-03.processes  no password or token in the user's folders, any process's arguments or environment
 
+  round 7 (the same machine):
+  L7-04.*   the connected window killed (SIGKILL: a crash) or ended as a logout ends it (SIGTERM): the daemon ends the held session,
+            the backend's lease is released (the account shows offline) and the tunnel is gone
+  L7.attach / L7.attach_exit_keeps  a command-line session of the same user: the window attaches to it (no sign-in) and says
+            so; leaving the window leaves the session and the connection connected
+  L7.second_user  another group member's window while that session runs: "another user is using AsterLink", no sign-in form
+  L7.single_instance_container  a second start of the window brings the running one back and ends
+
 gui-container: builds the tools and runs gui-desktop inside the privileged throw-away container (see run_systemd_container).
 """
 import json
@@ -51,14 +59,18 @@ MIB = 1 << 20
 
 # ------------------------------------------------------------------------------------------------ design preview
 PREVIEW_BASE = ['01-login', '02-login-service-install', '03-login-service-permission', '04-login-service-start', '05-login-minimum-size',
-                '06-login-no-keyring', '07-login-other-user', '08-login-command-line-session',
+                '06-login-no-keyring', '07-login-other-user', '08-login-command-line-session', '09-login-updated',
                 '10-connect-ready', '11-connect-no-line-selected', '12-connect-connected', '13-connect-connecting', '14-connect-admin-no-plan',
-                '15-connect-expired', '16-connect-quota-exhausted', '17-connect-error', '18-connect-minimum-size',
+                '15-connect-expired', '16-connect-quota-exhausted', '17-connect-error', '18-connect-minimum-size', '19-connect-command-line-session',
                 '20-lines', '21-lines-empty-no-plan', '22-lines-empty-none', '23-lines-search-no-match', '24-lines-connected', '25-lines-minimum-size',
                 '30-account', '31-account-admin-no-plan', '32-account-service-problem', '33-account-lower', '34-account-no-tray',
+                '35-account-command-line-no-tray', '36-connect-updated',
                 '40-tray-signed-out', '41-tray-ready', '42-tray-connected']
-PREVIEW_WIDE = ['12-connect-connected', '20-lines', '30-account']
-PREVIEW_SCENARIOS = [n for b in PREVIEW_BASE for n in (b, b + '-dark')] + [n for b in PREVIEW_WIDE for n in (b + '-200pct', b + '-dark-200pct')]
+# Round 7 (HiDPI, 8.4): the wide pages also at 150 % (the common fractional desktop setting) next to 200 %.
+PREVIEW_WIDE = ['01-login', '12-connect-connected', '20-lines', '30-account']
+PREVIEW_SCALES = {'150pct': 1.5, '200pct': 2}
+PREVIEW_SCENARIOS = [n for b in PREVIEW_BASE for n in (b, b + '-dark')] + [
+    n for b in PREVIEW_WIDE for scale in PREVIEW_SCALES for n in ('%s-%s' % (b, scale), '%s-dark-%s' % (b, scale))]
 PREVIEW_EXPECT = {
     '01-login': ['登录 AsterLink', '邮箱', '密码', '记住密码', '登录', '注册账号', '忘记密码', '购买套餐'],
     '02-login-service-install': ['未安装后台服务', '重新检测'],
@@ -67,6 +79,10 @@ PREVIEW_EXPECT = {
     '06-login-no-keyring': ['未检测到系统密钥环', '无法记住密码'],
     '07-login-other-user': ['本机的另一位用户正在使用 AsterLink'],
     '08-login-command-line-session': ['本机已通过命令行登录'],
+    '09-login-updated': ['AsterLink 已更新', '重新打开'],
+    '19-connect-command-line-session': ['由命令行登录', '连接会保持', '断开'],
+    '35-account-command-line-no-tray': ['命令行的登录和连接会保持'],
+    '36-connect-updated': ['AsterLink 已更新', '重新打开'],
     '10-connect-ready': ['当前线路', '套餐', '实时速率'],
     '11-connect-no-line-selected': ['未选择线路', '选择线路'],
     '12-connect-connected': ['已连接', '断开', '下载', '上传', '最近 60 秒'],
@@ -163,10 +179,10 @@ def check_preview(record, dn, out):
     record('L6-02.render', not missing and not extra and not bad_png,
            '%d of %d scenarios drawn by %s on %s (light, dark, 200 %%, minimum size, tray menu); missing %s; unexpected %s; bad PNG %s' % (
                len(rendered), len(PREVIEW_SCENARIOS), index.get('renderer'), index.get('os'), missing or '-', extra or '-', bad_png or '-'))
-    scaled = [n for n, e in rendered.items() if n.endswith('-200pct') and e.get('scale') != 2]
+    scaled = [n for n, e in rendered.items() for suffix, factor in PREVIEW_SCALES.items() if n.endswith('-' + suffix) and e.get('scale') != factor]
     small = [n for n, e in rendered.items() if 'minimum-size' in n and (e['width'], e['height']) != (820, 560)]
-    record('L6-02.sizes', not scaled and not small, 'the -200pct scenarios are drawn at twice the pixels and the minimum-size ones at the '
-           '820 x 560 window minimum%s' % (': wrong %s' % (scaled + small) if scaled or small else ''))
+    record('L6-02.sizes', not scaled and not small, 'the -150pct and -200pct scenarios are drawn at 1.5 and 2 times the pixels and the '
+           'minimum-size ones at the 820 x 560 window minimum%s' % (': wrong %s' % (scaled + small) if scaled or small else ''))
     absent = []
     for name, words in PREVIEW_EXPECT.items():
         for variant in (name, name + '-dark'):
@@ -323,17 +339,19 @@ def build_tools(out: Path, arch, linux_native, gui_publish):
 class Session:
     """One desktop session of the test user: Xvfb is shared, the session bus and the app are this session's."""
 
-    def __init__(self, run, user, label, tray):
+    def __init__(self, run, user, label, tray, script=SESSION_SCRIPT, log=None, env=None):
         self.run, self.label = run, label
         entry = pwd.getpwnam(user)
         runtime = Path('/run/user/%d' % entry.pw_uid)
         runtime.mkdir(parents=True, exist_ok=True)
         os.chown(runtime, entry.pw_uid, entry.pw_gid)
         os.chmod(runtime, 0o700)
-        env = {'HOME': entry.pw_dir, 'USER': user, 'LOGNAME': user, 'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'DISPLAY': DISPLAY,
-               'XDG_RUNTIME_DIR': str(runtime), 'ASTERLINK_GUI_LOG': '/tmp/asterlink-gui-%s.log' % label, 'NO_AT_BRIDGE': '0'}
+        environment = {'HOME': entry.pw_dir, 'USER': user, 'LOGNAME': user, 'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'DISPLAY': DISPLAY,
+                       'XDG_RUNTIME_DIR': str(runtime), 'ASTERLINK_GUI_LOG': log or '/tmp/asterlink-gui-%s.log' % label, 'NO_AT_BRIDGE': '0'}
+        environment.update(env or {})
+        env = environment
         command = ['setpriv', '--reuid', str(entry.pw_uid), '--regid', str(entry.pw_gid), '--init-groups', '--',
-                   'dbus-run-session', '--', 'python3', str(SESSION_SCRIPT)] + (['--tray'] if tray else [])
+                   'dbus-run-session', '--', 'python3', str(script)] + (['--tray'] if tray else [])
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(run.out / ('session-%s.log' % label), 'w'),
                                         text=True, bufsize=1, env=env, cwd='/')
         self.lines = []
@@ -570,6 +588,102 @@ class Run(cli_suite.Run):
         finally:
             s.end()
 
+    # ------------------------------------------------------------------------------------------- round 7
+    def lease_view(self, user):
+        view = self.control('presence', user=user)
+        return [l for l in view.get('live', []) if not l.get('holder')], view.get('ended', [])
+
+    def window_ends(self, signal_name, label):
+        """L7-04: a connected window ends without a word (SIGKILL: a crash, the out-of-memory killer) or as a logout ends it
+        (SIGTERM, what logind sends the session's processes): the daemon ends the held session, the lease is released on the
+        backend and the account shows offline."""
+        names = self.world['names']
+        s = Session(self, 'alice', label, tray=True)
+        try:
+            s.wait('Email', 60)
+            self.sign_in(s, 'idle')
+            self.select_line(s, names['ordinary'])
+            s.call('press', id='Connect')
+            connected = s.wait('Disconnect', 120)
+            ok_live, live_state = self.wait_state(lambda st: st.get('state') == 'connected', 90)
+            live, _ = self.lease_view('idle')
+            pid = s.call('exe').get('pid')
+            began = time.time()
+            s.call('signal', name=signal_name)
+            exited = wait_for(lambda: not s.call('alive').get('alive', False), 30)
+            ended, after = self.wait_state(lambda st: st.get('ok') and not st.get('signed_in'), 60)
+            took = time.time() - began
+            released = wait_for(lambda: not self.lease_view('idle')[0], 30, step=1.0)
+            now, finished = self.lease_view('idle')
+            link = subprocess.run([ns.IP, 'netns', 'exec', NS_HOST, ns.IP, '-o', 'link'], capture_output=True, text=True).stdout
+            self.record('L7-04.%s' % label, connected.get('found') and ok_live and live and exited and ended and released and not now
+                        and 'asterlink0' not in link,
+                        'connected through the window (%s, %d live lease(s) on the backend: %s); %s to the window (pid %s): it ended %s; within %.0f s '
+                        'the daemon says %s (held session over) and the backend has %d live lease(s) for the account (latest ended: %s); tunnel '
+                        'interface gone %s' % (live_state.get('state'), len(live), [l.get('label') for l in live], signal_name, pid, exited, took,
+                                               after.get('state'), len(now), [(l.get('label'), l.get('reason')) for l in finished[:2]],
+                                               'asterlink0' not in link))
+        finally:
+            s.end()
+
+    def window_kill(self):
+        self.window_ends('SIGKILL', 'killed')
+
+    def window_logout(self):
+        self.window_ends('SIGTERM', 'logout')
+
+    def attach_and_others(self):
+        """The window and a command-line session of the same user (handoff_linux.md 8.4): it attaches instead of replacing it,
+        shows that it is the command line's, and leaving the window leaves the session and the connection alone. One window per
+        user; another user of the machine sees that AsterLink is in use and cannot take it over."""
+        names = self.world['names']
+        exit_login, login = self.login('idle', as_user='alice')
+        self.cli_json('use', names['ordinary'])
+        exit_connect, connect = self.cli_json('connect', timeout=200)
+        mode = self.state().get('session_mode')
+        s = Session(self, 'alice', 'attach', tray=True)
+        try:
+            note = s.wait('AttachedSession', 60)
+            shown = s.wait('Disconnect', 30)
+            s.shot('attached')
+            self.record('L7.attach', exit_login == 0 and exit_connect == 0 and mode == 'resident' and note.get('found') and shown.get('found')
+                        and '命令行' in (note.get('text') or note.get('name') or ''),
+                        'command line: login %d, connect %d (%s, session %s); the window started by the same user attached to it without '
+                        'signing in: note %r, it offers "断开" %s' % (exit_login, exit_connect, connect.get('state'), mode,
+                                                                    note.get('text') or note.get('name'), shown.get('found')))
+            s.call('close')
+            time.sleep(2)
+            again = s.call('second', timeout=40)
+            back = s.wait('NavConnect', 20)
+            self.record('L7.single_instance_container', again.get('exit') == 0 and again.get('first_alive') and back.get('found'),
+                        'a second start of the installed window by the same user: exit %s after %s s; the running window came back (%s)' % (
+                            again.get('exit'), again.get('seconds'), back.get('found')))
+            # Another user of the machine while alice's command-line session is connected.
+            other = Session(self, 'carol', 'other-user', tray=False)
+            try:
+                card = other.wait('ServiceState', 60, text='另一位用户')
+                form = other.call('text', id='Email')
+                other.shot('other-user')
+                still = self.state()
+                self.record('L7.second_user', card.get('found') and not form.get('enabled') and still.get('state') == 'connected'
+                            and still.get('session_mode') == 'resident',
+                            'carol (also in the asterlink group) opened her own window: %r, sign-in form enabled %s; alice\'s session untouched (%s, %s)' % (
+                                card.get('text') or card.get('name'), form.get('enabled'), still.get('state'), still.get('session_mode')))
+            finally:
+                other.end()
+            s.call('tray_click', label='退出')
+            exited = wait_for(lambda: not s.call('alive').get('alive', False), 30)
+            time.sleep(3)
+            kept = self.state()
+            live, _ = self.lease_view('idle')
+            self.record('L7.attach_exit_keeps', exited and kept.get('state') == 'connected' and kept.get('session_mode') == 'resident' and live,
+                        'tray "退出" of the attached window: the app ended %s; the command-line session is still %s (%s) with %d live lease(s)' % (
+                            exited, kept.get('state'), kept.get('session_mode'), len(live)))
+        finally:
+            s.end()
+            self.cli_json('disconnect', timeout=120)
+            self.cli_json('logout')
+
     def scan_user_files(self):
         """L6-03: the password and the issued tokens appear in no file the desktop user owns or can write to."""
         entry = pwd.getpwnam('alice')
@@ -623,7 +737,7 @@ class Run(cli_suite.Run):
             self.scanning = True
             scanner = threading.Thread(target=self.scan_processes, daemon=True)
             scanner.start()
-            for phase in (self.desktop_a, self.desktop_b):
+            for phase in (self.desktop_a, self.desktop_b, self.window_kill, self.window_logout, self.attach_and_others):
                 try:
                     if ds.show('SubState').get('SubState') != 'running':
                         systemctl('start', 'asterlinkd', timeout=90)

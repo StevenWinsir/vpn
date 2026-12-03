@@ -189,7 +189,7 @@ def make_tar(target: Path, items, version, arch, website, epoch):
 # ---------------------------------------------------------------- packages
 
 def package_set(public_by_arch, out: Path, version, website, nfpm, signing=None, formats=FORMATS, scratch: Path = None):
-    """Packages the binaries of public_by_arch {arch: folder with asterlinkd and asterlink} into out. signing: None or
+    """Packages the binaries of public_by_arch {arch: folder with asterlinkd, asterlink and gui/AsterLink} into out. signing: None or
     {'key_file': path, 'passphrase': str} for the rpm. Returns one entry per file (the download sheet's fields)."""
     mtime, epoch = source_mtime()
     out.mkdir(parents=True, exist_ok=True)
@@ -199,7 +199,8 @@ def package_set(public_by_arch, out: Path, version, website, nfpm, signing=None,
         stage = scratch / ('stage-' + arch)
         shutil.rmtree(stage, ignore_errors=True)
         stage.mkdir(parents=True)
-        for name in linux_native.PRODUCT:
+        for name in linux_native.PRODUCT + (linux_native.GUI_STAGED,):
+            (stage / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(Path(public) / name, stage / name)
             (stage / name).chmod(0o755)
         description = render_description(stage, version, arch, website, mtime, (signing or {}).get('key_file', ''))
@@ -306,11 +307,81 @@ def inventory(version, commit):
                   for path, ver in sorted(go_modules().items()) if path != 'asterlink/core' and not path.startswith('github.com/StevenWinsir')]
     components.append({'type': 'application', 'name': 'Mihomo (Clash.Meta fork)', 'version': lock['mihomo']['commit'],
                        'origin': 'embedded in asterlinkd', 'license': 'GPL-3.0'})
+    for c in dotnet_components():
+        components.append({'type': 'library', 'name': c['name'], 'version': c['version'], 'purl': 'pkg:nuget/%s@%s' % (c['name'], c['version']),
+                           'scope': 'required', 'origin': 'AsterLink (desktop app)', 'license': c['license']})
     components.append({'type': 'application', 'name': 'nfpm', 'version': lock['nfpm']['version'], 'origin': 'build tool, not shipped'})
     return {'bomFormat': 'CycloneDX', 'specVersion': '1.5', 'version': 1,
             'metadata': {'component': {'type': 'application', 'name': 'AsterLink for Linux', 'version': version},
                          'properties': [{'name': 'source_commit', 'value': commit}]},
             'components': [{k: v for k, v in c.items() if v is not None} for c in components]}
+
+
+# Packages of the desktop app's lock file that are not inside the Linux program: the UI framework's build tool and the
+# native parts for Windows, macOS and the browser.
+_NOT_SHIPPED = re.compile(r'^(Avalonia\.BuildServices|Avalonia\.Native|Avalonia\.Win32|Avalonia\.Angle\.Windows\.Natives|'
+                          r'.*\.NativeAssets\.(Win32|macOS|WebAssembly))$')
+_NOTICE_FILES = ('license.txt', 'license.md', 'license', 'third-party-notices.txt')
+# The MIT terms, for packages whose nupkg carries only the licence expression (the copyright line comes from the nuspec).
+_MIT = ('Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated\n'
+        'documentation files (the "Software"), to deal in the Software without restriction, including without limitation the\n'
+        'rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit\n'
+        'persons to whom the Software is furnished to do so, subject to the following conditions:\n\n'
+        'The above copyright notice and this permission notice shall be included in all copies or substantial portions of the\n'
+        'Software.\n\n'
+        'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE\n'
+        'WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR\n'
+        'COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR\n'
+        'OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.')
+
+
+def _nuget_root():
+    return Path(os.environ.get('NUGET_PACKAGES') or Path.home() / '.nuget' / 'packages')
+
+
+def _nuspec_facts(folder: Path, package):
+    nuspec = folder / ('%s.nuspec' % package.lower())
+    text = nuspec.read_text(encoding='utf-8', errors='replace') if nuspec.is_file() else ''
+    expression = re.search(r'<license type="expression">([^<]+)</license>', text)
+    url = re.search(r'<licenseUrl>([^<]+)</licenseUrl>', text)
+    holder = re.search(r'<copyright>([^<]+)</copyright>', text)
+    return (expression.group(1).strip() if expression else (url.group(1).strip() if url else 'see package')), (holder.group(1).strip() if holder else '')
+
+
+def dotnet_components(arch='amd64'):
+    """The .NET parts inside /usr/lib/asterlink/gui/AsterLink (round 7): the NuGet packages of the desktop app's lock file that
+    ship for linux/<arch>, and the .NET runtime it carries (self-contained). Each with its licence, copyright and the licence
+    and notice files found in the restored package. Read from the restore the publish used."""
+    lock = json.loads((linux_native.GUI_PROJECT / 'packages.lock.json').read_text(encoding='utf-8'))['dependencies']
+    rid = linux_native.GUI_RID[arch]
+    packages = {}
+    for section in ('net10.0', 'net10.0/' + rid):
+        for name, entry in lock.get(section, {}).items():
+            if entry.get('type') in ('Direct', 'Transitive') and not _NOT_SHIPPED.match(name):
+                packages[name] = entry['resolved']
+    assets = json.loads((linux_native.GUI_PROJECT / 'obj' / 'project.assets.json').read_text(encoding='utf-8'))
+    for item in assets['project']['frameworks']['net10.0'].get('downloadDependencies', []):
+        if item['name'] == 'Microsoft.NETCore.App.Runtime.' + rid:
+            packages[item['name']] = item['version'].strip('[]').split(',')[0].strip()
+    root, components = _nuget_root(), []
+    for name, version in sorted(packages.items(), key=lambda kv: kv[0].lower()):
+        folder = root / name.lower() / version
+        licence, holder = _nuspec_facts(folder, name)
+        present = {p.name.lower(): p for p in folder.iterdir() if p.is_file()} if folder.is_dir() else {}
+        notices = [present[n] for n in _NOTICE_FILES if n in present]
+        components.append({'name': name, 'version': version, 'license': licence, 'copyright': holder, 'notices': notices,
+                           'found': folder.is_dir()})
+    return components
+
+
+def dotnet_license_text(components):
+    sections = ['=' * 78 + '\nThe desktop app /usr/lib/asterlink/gui/AsterLink is a self-contained .NET program. It contains the .NET\n'
+                'runtime and the packages below, each under its own licence.\n']
+    for c in components:
+        body = '\n\n'.join(p.read_text(encoding='utf-8', errors='replace').strip() for p in c['notices'])
+        sections.append('-' * 78 + '\n%s %s\nLicence: %s\n%s\n\n%s\n' % (c['name'], c['version'], c['license'], c['copyright'],
+                                                                         body or (_MIT if c['license'] == 'MIT' else '(licence: %s)' % c['license'])))
+    return '\n'.join(sections)
 
 
 def write_source_notice(private: Path, commit, mihomo_commit, dirty):
@@ -414,6 +485,13 @@ def main():
         patch = prepare_mihomo.prepare()
         arches = linux_native.ARCHES if args.arch == 'all' else (args.arch,)
         build, problems = builder.build(work / 'build', arches, version, optimized=True, tools=False, env_values=values)
+        for arch in arches:
+            ok, detail = linux_native.publish_gui(arch, work / 'build' / arch / 'public' / 'gui', version, values)
+            if not ok:
+                problems.append('%s/gui: %s' % (arch, detail))
+                continue
+            program = work / 'build' / arch / 'public' / linux_native.GUI_STAGED
+            build['arches'][arch]['public'][linux_native.GUI_STAGED] = {'sha256': sha256(program), 'size': program.stat().st_size, 'publish': detail}
         if problems:
             raise SystemExit('build failed:\n  ' + '\n  '.join(problems))
         signing = None
@@ -431,6 +509,9 @@ def main():
         dirty = prepare_mihomo.source_dirty()
         import collect_licenses
         text, missing, count = collect_licenses.collect('linux', 'amd64')
+        gui_parts = dotnet_components()
+        text += '\n' + dotnet_license_text(gui_parts)
+        missing += ['nuget:%s %s' % (c['name'], c['version']) for c in gui_parts if not c['found']]
         (private / 'THIRD_PARTY_LICENSES.txt').write_text(text, encoding='utf-8')
         (private / 'dependencies.cdx.json').write_text(json.dumps(inventory(version, commit), indent=2) + '\n')
         archives, mihomo_commit = [], 'not archived (--skip-source-archives)'
@@ -451,7 +532,7 @@ def main():
             'binaries': {arch: build['arches'][arch]['public'] for arch in arches},
             'release_scrub_binaries': {arch: build['arches'][arch].get('release_scrub') for arch in arches},
             'source_commit': commit, 'source_dirty': dirty, 'mihomo_commit': mihomo_commit, 'mihomo_patch': patch['id'],
-            'third_party_modules': count, 'modules_without_license_file': missing, 'source_archives': [a.name for a in archives],
+            'third_party_modules': count, 'gui_packages': len(gui_parts), 'modules_without_license_file': missing, 'source_archives': [a.name for a in archives],
             'open_gates': ['real Linux machines (handoff_linux.md 13.1, R-01..R-10)', 'the operator\'s rpm signing key and its '
                            'publication on the website (U-82)', 'download console entries and website (U-83, round 8)'],
         }

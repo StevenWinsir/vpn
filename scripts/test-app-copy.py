@@ -425,6 +425,14 @@ def scan_linux():
                 if re.search('[A-Za-z]{4,} [A-Za-z]{4,}', said) and not CJK.search(said):
                     failures.append('%s:%d  English message %r' % (path, number, line.strip()))
     scan_plain('apps/linux/packaging/tar/README.txt', text('apps/linux/packaging/tar/README.txt'), every_line=True)
+    # Round 7: the desktop menu entry. What a desktop shows of it (the menu name, the generic name, the tooltip, the search
+    # words) is customer copy; the rest are paths and machine keys.
+    entry = 'apps/linux/packaging/desktop/vip.asterlink.AsterLink.desktop'
+    lines = text(entry).splitlines()
+    for number, line in enumerate(lines, 1):
+        key, _, value = line.partition('=')
+        if re.fullmatch(r'(Name|GenericName|Comment|Keywords)(\[[\w@.-]+\])?', key.strip()):
+            scan_literal(entry, number, value.strip(), lines, FORBIDDEN_DESKTOP_EN)
 
 
 WINDOWS_CODE = ['apps/windows/AsterLink.App', 'apps/windows/AsterLink.Shared/Client', 'apps/windows/AsterLink.Shared/Service/ServiceHealth.cs']

@@ -85,6 +85,6 @@ if [ -n "$previous" ]; then
     echo "AsterLink 已更新到 $VERSION。"
 else
     echo "AsterLink $VERSION 已安装，后台服务已启动。"
-    echo "登录：asterlink login    连接：asterlink connect    帮助：asterlink --help"
+    echo "桌面：从应用菜单打开 AsterLink    命令行登录：asterlink login    连接：asterlink connect    帮助：asterlink --help"
     echo "卸载：sudo /usr/libexec/asterlink/uninstall.sh（加 --purge 同时删除本机保存的数据）"
 fi

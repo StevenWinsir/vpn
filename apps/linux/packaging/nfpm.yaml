@@ -3,9 +3,10 @@
 # dollar-brace form are filled in by that script for every build (version, architecture, staged binaries, the website,
 # the rpm signing key file); nothing else varies between formats except the dependency spelling in overrides.
 #
-# Hard dependency: systemd only (the Go binaries are static). The desktop app and its weak dependencies (deb and rpm
-# Recommends) join in round 7. Every text below is customer-visible and checked by scripts/test-app-copy.py and
-# scripts/release_scrub.py.
+# Hard dependency: systemd only (the Go binaries are static). The desktop app (round 7) is in the same package (D6); what it
+# needs from the system is only recommended (deb and rpm Recommends): the X11 client libraries, fontconfig and a CJK font, the
+# opener for web pages. A server installed without recommended packages gets none of them (L5-03). Every text below is
+# customer-visible and checked by scripts/test-app-copy.py and scripts/release_scrub.py.
 name: asterlink
 arch: ${ARCH}
 platform: linux
@@ -22,17 +23,34 @@ license: Copyright AsterLink, see ${WEBSITE}/terms
 mtime: ${MTIME}
 umask: 0o022
 description: |-
-  AsterLink 客户端（服务器与命令行版）
-  包含后台服务 asterlinkd 和命令行 asterlink。安装后后台服务随系统启动，
-  但不会自动登录或连接。运行 asterlink login 登录，asterlink connect 连接。
+  AsterLink 客户端
+  包含后台服务 asterlinkd、命令行 asterlink 和桌面应用 AsterLink。安装后后台服务随系统启动，
+  但不会自动登录或连接。桌面上从应用菜单打开 AsterLink；服务器上运行 asterlink login 登录，
+  asterlink connect 连接。桌面应用需要的图形库和中文字体是推荐依赖，服务器可以不安装。
 
+# Package names differ between the families; a recommended package a distribution does not have is skipped by apt, dnf and
+# zypper alike. rpm alternatives use rich dependencies (rpm 4.13 and newer: every supported rpm distribution).
 overrides:
   deb:
     depends:
       - systemd (>= 239)
+    recommends:
+      - libx11-6
+      - libice6
+      - libsm6
+      - libfontconfig1
+      - fonts-noto-cjk | fonts-wqy-microhei
+      - xdg-utils
   rpm:
     depends:
       - systemd >= 239
+    recommends:
+      - libX11
+      - libICE
+      - libSM
+      - fontconfig
+      - (google-noto-sans-cjk-fonts or google-noto-sans-cjk-ttc-fonts or google-noto-sans-sc-fonts or noto-sans-sc-fonts or noto-sans-cjk-fonts)
+      - xdg-utils
 
 contents:
   - dst: /usr/libexec/asterlink
@@ -67,6 +85,64 @@ contents:
     dst: /usr/lib/sysusers.d/asterlink.conf
     file_info:
       mode: 0644
+  # The desktop app (handoff_linux.md 8.6, 9.1): one self-contained program at the path the daemon admits as the desktop app,
+  # its menu entry and its icons in the hicolor theme (16-512 px and scalable, from the brand pipeline).
+  - dst: /usr/lib/asterlink
+    type: dir
+    file_info:
+      mode: 0755
+  - dst: /usr/lib/asterlink/gui
+    type: dir
+    file_info:
+      mode: 0755
+  - src: ${STAGE}/gui/AsterLink
+    dst: /usr/lib/asterlink/gui/AsterLink
+    file_info:
+      mode: 0755
+  - src: ${PACKAGING}/desktop/vip.asterlink.AsterLink.desktop
+    dst: /usr/share/applications/vip.asterlink.AsterLink.desktop
+    file_info:
+      mode: 0644
+  - src: ${PACKAGING}/icons/hicolor/16x16/apps/asterlink.png
+    dst: /usr/share/icons/hicolor/16x16/apps/asterlink.png
+    file_info:
+      mode: 0644
+  - src: ${PACKAGING}/icons/hicolor/22x22/apps/asterlink.png
+    dst: /usr/share/icons/hicolor/22x22/apps/asterlink.png
+    file_info:
+      mode: 0644
+  - src: ${PACKAGING}/icons/hicolor/24x24/apps/asterlink.png
+    dst: /usr/share/icons/hicolor/24x24/apps/asterlink.png
+    file_info:
+      mode: 0644
+  - src: ${PACKAGING}/icons/hicolor/32x32/apps/asterlink.png
+    dst: /usr/share/icons/hicolor/32x32/apps/asterlink.png
+    file_info:
+      mode: 0644
+  - src: ${PACKAGING}/icons/hicolor/48x48/apps/asterlink.png
+    dst: /usr/share/icons/hicolor/48x48/apps/asterlink.png
+    file_info:
+      mode: 0644
+  - src: ${PACKAGING}/icons/hicolor/64x64/apps/asterlink.png
+    dst: /usr/share/icons/hicolor/64x64/apps/asterlink.png
+    file_info:
+      mode: 0644
+  - src: ${PACKAGING}/icons/hicolor/128x128/apps/asterlink.png
+    dst: /usr/share/icons/hicolor/128x128/apps/asterlink.png
+    file_info:
+      mode: 0644
+  - src: ${PACKAGING}/icons/hicolor/256x256/apps/asterlink.png
+    dst: /usr/share/icons/hicolor/256x256/apps/asterlink.png
+    file_info:
+      mode: 0644
+  - src: ${PACKAGING}/icons/hicolor/512x512/apps/asterlink.png
+    dst: /usr/share/icons/hicolor/512x512/apps/asterlink.png
+    file_info:
+      mode: 0644
+  - src: ${PACKAGING}/icons/hicolor/scalable/apps/asterlink.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/asterlink.svg
+    file_info:
+      mode: 0644
 
 scripts:
   postinstall: ${PACKAGING}/scripts/postinstall.sh
@@ -77,7 +153,7 @@ deb:
   compression: xz
 
 rpm:
-  summary: AsterLink 客户端（服务器与命令行版）
+  summary: AsterLink 客户端（后台服务、命令行与桌面应用）
   group: Applications/Internet
   compression: xz
   packager: AsterLink
