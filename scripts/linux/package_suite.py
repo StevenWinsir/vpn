@@ -102,12 +102,32 @@ SETUP = {
 # the desktop-file and icon-cache tools of a desktop, and the Chinese locale. Deliberately NO CJK font and none of the
 # app's recommended packages beyond the X11 client libraries and fontconfig every desktop has: installing AsterLink with its
 # recommendations must bring the font (L7-03 measures the missing glyphs before and after).
+def _first_choices(kind):
+    """The package each recommendation resolves to on a machine that has none of them: the first alternative."""
+    return [item.strip('()').replace(' or ', '|').split('|')[0].strip() for item in WEAK[kind]]
+
+
+# Inside the test machine the network is the test topology, with no way to the distribution's mirrors. So the recommended
+# packages (and what they need) are downloaded into the package manager's own cache while the image is built, NOT installed;
+# at install time the package manager still resolves the recommendations itself and only takes the files from its cache
+# (dnf: cache only; apt: the archive cache, kept by removing the Docker image's clean-up hook). Then every font that can draw
+# Chinese is taken off the control desktop (Fedora's base has Droid Sans Fallback), so "before" really has no CJK font.
+_NO_CJK_FONT = ('fc-list :lang=zh-cn file | cut -d: -f1 | sort -u > /tmp/cjk-fonts '
+                '&& { [ ! -s /tmp/cjk-fonts ] || cat /tmp/cjk-fonts | @OWNER@ | sort -u | xargs -r @REMOVE@; } '
+                '&& rm -f /tmp/cjk-fonts && { fc-cache -f >/dev/null 2>&1 || true; } && test -z "$(fc-list :lang=zh-cn)"')
 DESKTOP_SETUP = {
     'deb': 'RUN apt-get install -y -qq --no-install-recommends xvfb xauth x11-xserver-utils dbus-x11 at-spi2-core python3-gi gir1.2-atspi-2.0 '
-           'python3-xlib xdotool imagemagick desktop-file-utils gtk-update-icon-cache locales libx11-6 libice6 libsm6 libfontconfig1 >/dev/null '
-           '&& sed -i "s/^# *zh_CN.UTF-8/zh_CN.UTF-8/" /etc/locale.gen && locale-gen >/dev/null',
+           'python3-xlib xdotool imagemagick desktop-file-utils gtk-update-icon-cache locales fontconfig libx11-6 libice6 libsm6 libfontconfig1 '
+           '>/dev/null && sed -i "s/^# *zh_CN.UTF-8/zh_CN.UTF-8/" /etc/locale.gen && locale-gen >/dev/null '
+           '&& rm -f /etc/apt/apt.conf.d/docker-clean && apt-get install -y -qq --download-only %s >/dev/null && %s' % (
+               ' '.join(_first_choices('deb')),
+               _NO_CJK_FONT.replace('@OWNER@', 'xargs -r dpkg -S | cut -d: -f1 | tr , "\\n" | tr -d " "')
+               .replace('@REMOVE@', 'dpkg --remove --force-depends >/dev/null')),
     'dnf': 'RUN dnf -y -q install --setopt=install_weak_deps=False xorg-x11-server-Xvfb xrdb dbus-daemon at-spi2-core python3-gobject python3-xlib '
-           'xdotool ImageMagick desktop-file-utils gtk-update-icon-cache glibc-langpack-zh libX11 libICE libSM fontconfig >/dev/null',
+           'xdotool ImageMagick desktop-file-utils gtk-update-icon-cache glibc-langpack-zh libX11 libICE libSM fontconfig >/dev/null '
+           '&& echo keepcache=True >> /etc/dnf/dnf.conf && dnf -y -q install --downloadonly --setopt=install_weak_deps=False %s >/dev/null '
+           '&& %s' % (' '.join(_first_choices('rpm')),
+                      _NO_CJK_FONT.replace('@OWNER@', "xargs -r rpm -qf --qf '%{NAME}\\n'").replace('@REMOVE@', 'rpm -e --nodeps')),
 }
 DOCKERFILE = """FROM {image}
 ENV container=docker
@@ -276,7 +296,8 @@ class Manager:
             return self._run(['apt-get', 'install', '-y', '-q', str(path)], timeout=1800)
         if self.family == 'zypper':
             return self._run(['zypper', '-n', '-q', 'install', str(path)], timeout=1800)
-        return self._run(['dnf', '-y', '-q', 'install', '--setopt=install_weak_deps=True', str(path)], timeout=1800)
+        # Cache only: the image build downloaded the recommendations (no mirror is reachable from the test topology).
+        return self._run(['dnf', '-y', '-q', '-C', 'install', '--setopt=install_weak_deps=True', str(path)], timeout=1800)
 
     def upgrade(self, path):
         if self.family in ('dnf', 'dnf8'):
