@@ -95,8 +95,13 @@ def enable_accessibility():
     """What a screen reader does when it starts: org.a11y.Status IsEnabled and ScreenReaderEnabled on the session bus."""
     bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
     for name in ('IsEnabled', 'ScreenReaderEnabled'):
-        bus.call_sync('org.a11y.Bus', '/org/a11y/bus', 'org.freedesktop.DBus.Properties', 'Set',
-                      GLib.Variant('(ssv)', ('org.a11y.Status', name, GLib.Variant('b', True))), None, Gio.DBusCallFlags.NONE, 10000, None)
+        try:
+            bus.call_sync('org.a11y.Bus', '/org/a11y/bus', 'org.freedesktop.DBus.Properties', 'Set',
+                          GLib.Variant('(ssv)', ('org.a11y.Status', name, GLib.Variant('b', True))), None, Gio.DBusCallFlags.NONE, 10000, None)
+        except GLib.Error:
+            # Some at-spi2-core builds (Fedora's) have no ScreenReaderEnabled; IsEnabled alone switches the bridges on.
+            if name == 'IsEnabled':
+                raise
     address = bus.call_sync('org.a11y.Bus', '/org/a11y/bus', 'org.a11y.Bus', 'GetAddress', None, GLib.VariantType('(s)'),
                             Gio.DBusCallFlags.NONE, 10000, None).unpack()[0]
     return bool(address)

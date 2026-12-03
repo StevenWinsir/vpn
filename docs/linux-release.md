@@ -50,11 +50,11 @@
 | 文件名 | `AsterLink-<版本>-linux-<x64\|arm64>.deb` | 同名 `.rpm` | 同名 `.tar.gz` |
 | 适用 | Ubuntu 22.04/24.04、Debian 12/13 | Rocky / AlmaLinux 8、9，Fedora，openSUSE Leap 16 | 其他使用 systemd 的发行版 |
 | 依赖 | `systemd (>= 239)` | `systemd >= 239` | 安装脚本检查 |
-| 推荐（第 7 轮） | `libx11-6, libice6, libsm6, libfontconfig1, fonts-noto-cjk \| fonts-wqy-microhei, xdg-utils` | `libX11, libICE, libSM, fontconfig`、Noto CJK 字体（富依赖，按发行版的包名依次尝试）、`xdg-utils` | 不安装依赖 |
+| 推荐（第 7 轮） | `libx11-6, libice6, libsm6, libxrandr2, libxi6, libxcursor1, libxext6, libxfixes3, libfontconfig1, fonts-noto-cjk \| fonts-wqy-microhei, xdg-utils` | `libX11, libICE, libSM, libXrandr, libXi, libXcursor, libXext, libXfixes, fontconfig`、Noto CJK 字体（富依赖，按发行版的包名依次尝试）、`xdg-utils` | 不安装依赖 |
 | 压缩 | xz | xz | gzip |
 | 签名 | 不签（D8，靠 https 和 SHA-256） | GPG（第 5 节） | 不签 |
 
-- Go 二进制是静态的，不依赖系统库，所以唯一的硬依赖是 systemd。桌面应用需要的 X11 客户端库、fontconfig、中文字体和打开网页的工具只是推荐依赖（第 7 轮）：桌面上默认安装时一并装上，服务器用 `--no-install-recommends` / `install_weak_deps=False` / `--no-recommends` 安装时仍然只多出 asterlink 本身（L5-03）。桌面应用是自包含 .NET 程序，不依赖系统的 .NET 或 libicu。
+- Go 二进制是静态的，不依赖系统库，所以唯一的硬依赖是 systemd。桌面应用需要的 X11 客户端库（其中 libXrandr 决定能否按屏幕缩放：缺了它界面框架只认一块缩放为 1 的屏幕，HiDPI 不生效）、fontconfig、中文字体和打开网页的工具只是推荐依赖（第 7 轮）：桌面上默认安装时一并装上，服务器用 `--no-install-recommends` / `install_weak_deps=False` / `--no-recommends` 安装时仍然只多出 asterlink 本身（L5-03）。桌面应用是自包含 .NET 程序，不依赖系统的 .NET 或 libicu。
 - 三种包里的 19 个文件逐字节相同、权限相同（`--suite package` 的 `package.same_content_*` 检查）。
 - 包的元数据：维护者、供应商、打包者都是 `AsterLink`（不写邮箱，见第 9 节的待确认事项）；许可证字段（D10）为 `Copyright AsterLink, see https://www.asterlink.vip/terms`；rpm 的构建主机写 `asterlink`，不暴露构建机名；描述和摘要是中文：“AsterLink 客户端（后台服务、命令行与桌面应用）”，说明桌面从应用菜单打开、服务器用命令行，并说明图形库和中文字体是推荐依赖。
 - 可重复构建：文件时间取源码提交时间（或 `SOURCE_DATE_EPOCH`），tar.gz 的属主是 root、gzip 头时间为 0。

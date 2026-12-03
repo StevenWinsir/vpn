@@ -435,7 +435,7 @@ class Run(cli_suite.Run):
         os.chmod(SESSION_SCRIPT, 0o755)
 
     def start_display(self):
-        process = subprocess.Popen(['Xvfb', DISPLAY, '-screen', '0', '1280x800x24', '-nolisten', 'tcp', '-ac'],
+        process = subprocess.Popen(['Xvfb', DISPLAY, '-screen', '0', '1280x800x24', '-nolisten', 'tcp', '-ac', '-noreset'],
                                    stdout=subprocess.DEVNULL, stderr=open(self.out / 'xvfb.log', 'w'))
         self.processes.append(process)
         return wait_for(lambda: Path('/tmp/.X11-unix/X99').exists() or process.poll() is not None, 20) and process.poll() is None
@@ -575,16 +575,17 @@ class Run(cli_suite.Run):
             time.sleep(2)
             kept = self.status()
             s.call('close')
-            s.wait('ConfirmAccept', 20)
-            s.call('press', id='ConfirmAccept')
+            again = s.wait('ConfirmAccept', 20)
+            accepted = s.call('press', id='ConfirmAccept')
             exited = wait_for(lambda: not s.call('alive').get('alive', False), 60)
             _, after = self.wait_state(lambda st: st.get('ok') and not st.get('signed_in'), 60)
             link = subprocess.run([ns.IP, 'netns', 'exec', NS_HOST, ns.IP, '-o', 'link'], capture_output=True, text=True).stdout
             self.record('L6-05.close_without_tray', connected.get('found') and live.get('state') == 'connected' and asked.get('found') and cancel.get('ok')
                         and kept.get('state') == 'connected' and exited and after.get('ok') and not after.get('signed_in') and 'asterlink0' not in link,
                         'no panel on this desktop, connected (%s): the close button asked %r; "取消" kept the connection (%s); "退出" disconnected and '
-                        'quit (app ended %s, daemon %s, no tunnel interface left %s)' % (
-                            live.get('state'), asked.get('name') or asked.get('text'), kept.get('state'), exited, after.get('state'), 'asterlink0' not in link))
+                        'quit (asked again %s, pressed %s; app ended %s, daemon %s, no tunnel interface left %s)' % (
+                            live.get('state'), asked.get('name') or asked.get('text'), kept.get('state'), again.get('found'), accepted.get('ok', accepted),
+                            exited, after.get('state'), 'asterlink0' not in link))
         finally:
             s.end()
 

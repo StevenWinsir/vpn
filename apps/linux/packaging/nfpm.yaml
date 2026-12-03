@@ -38,6 +38,11 @@ overrides:
       - libx11-6
       - libice6
       - libsm6
+      - libxrandr2
+      - libxi6
+      - libxcursor1
+      - libxext6
+      - libxfixes3
       - libfontconfig1
       - fonts-noto-cjk | fonts-wqy-microhei
       - xdg-utils
@@ -48,6 +53,11 @@ overrides:
       - libX11
       - libICE
       - libSM
+      - libXrandr
+      - libXi
+      - libXcursor
+      - libXext
+      - libXfixes
       - fontconfig
       - (google-noto-sans-cjk-fonts or google-noto-sans-cjk-ttc-fonts or google-noto-sans-sc-fonts or noto-sans-sc-fonts or noto-sans-cjk-fonts)
       - xdg-utils

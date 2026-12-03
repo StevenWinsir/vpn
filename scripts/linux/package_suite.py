@@ -66,8 +66,8 @@ OWNED = {  # path: mode (the package's files)
 # client libraries, fontconfig, a CJK font and the web-page opener. Nothing else is recommended, and the only hard dependency
 # stays systemd, so a server installed without recommended packages gets none of them (L5-03.no_recommends).
 WEAK = {
-    'deb': ['libx11-6', 'libice6', 'libsm6', 'libfontconfig1', 'fonts-noto-cjk | fonts-wqy-microhei', 'xdg-utils'],
-    'rpm': ['libX11', 'libICE', 'libSM', 'fontconfig', '(google-noto-sans-cjk-fonts or google-noto-sans-cjk-ttc-fonts or google-noto-sans-sc-fonts '
+    'deb': ['libx11-6', 'libice6', 'libsm6', 'libxrandr2', 'libxi6', 'libxcursor1', 'libxext6', 'libxfixes3', 'libfontconfig1', 'fonts-noto-cjk | fonts-wqy-microhei', 'xdg-utils'],
+    'rpm': ['libX11', 'libICE', 'libSM', 'libXrandr', 'libXi', 'libXcursor', 'libXext', 'libXfixes', 'fontconfig', '(google-noto-sans-cjk-fonts or google-noto-sans-cjk-ttc-fonts or google-noto-sans-sc-fonts '
             'or noto-sans-sc-fonts or noto-sans-cjk-fonts)', 'xdg-utils'],
 }
 # The distributions whose machine also gets a desktop (Xvfb, a session bus, the accessibility bus): the round-7 desktop phase
@@ -753,7 +753,9 @@ class Run(ds.Run):
         shutil.copyfile(ROOT / 'scripts' / 'linux' / 'gui_session.py', self.SESSION)
         os.chmod(self.SESSION, 0o755)
         gui_suite.DISPLAY = DESKTOP_DISPLAY
-        xvfb = subprocess.Popen(['Xvfb', DESKTOP_DISPLAY, '-screen', '0', '1920x1200x24', '-nolisten', 'tcp', '-ac'], stdout=subprocess.DEVNULL,
+        # -noreset: by default the server resets (dropping the root window's resources) whenever its last client leaves,
+        # which is every moment between two windows of this phase.
+        xvfb = subprocess.Popen(['Xvfb', DESKTOP_DISPLAY, '-screen', '0', '1920x1200x24', '-nolisten', 'tcp', '-ac', '-noreset'], stdout=subprocess.DEVNULL,
                                 stderr=open(self.desktop_out / 'xvfb.log', 'w'))
         self.processes.append(xvfb)
         if not wait_for(lambda: Path('/tmp/.X11-unix/X%s' % DESKTOP_DISPLAY[1:]).exists() or xvfb.poll() is not None, 20) or xvfb.poll() is not None:
@@ -900,7 +902,7 @@ class Run(ds.Run):
                             ' (%s)' % glyphs.get('missing')[:6] if glyphs.get('missing') else '', glyphs.get('families'), after.get('scaling'))
                         if glyphs else 'no report: %s' % after)
             # The display's resource database (the root window's RESOURCE_MANAGER property, what xrdb and the desktops' settings
-            # daemons write) gets Xft.dpi 144 and is read back; written with python-xlib because xrdb -merge left nothing there.
+            # daemons write) gets Xft.dpi 144 and is read back (the display runs with -noreset, so it stays after the writer leaves).
             dpi = self.set_resources('Xft.dpi:\t144\n')
             shot = self.out / 'shots' / 'desktop-zh-CN-150pct.png'
             scaled = self.self_test(user, GUI, self.desktop_out / 'scale-150.json', 'zh_CN.UTF-8', shot=shot)
