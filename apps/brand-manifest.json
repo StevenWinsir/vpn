@@ -51,6 +51,116 @@
       "sha256": "ff96431a6a84454c02059b42ab27ad2eb26be0e057e9a3e502f4a3b037b6fbbe"
     },
     {
+      "path": "apps/linux/AsterLink.Linux.App/Assets/AsterLink.png",
+      "kind": "png",
+      "width": 256,
+      "height": 256,
+      "source": "full mark",
+      "sha256": "a5c804a544aa173c67e1589446fabf29a1989d1f3ae544631ab53c281dba1c00"
+    },
+    {
+      "path": "apps/linux/AsterLink.Linux.App/Assets/tray-error.png",
+      "kind": "png",
+      "width": 64,
+      "height": 64,
+      "source": "full mark, error state",
+      "sha256": "c4888142dee8b14c22ce61a217837350520354dedb511e3848293a12439d8031"
+    },
+    {
+      "path": "apps/linux/AsterLink.Linux.App/Assets/tray-idle.png",
+      "kind": "png",
+      "width": 64,
+      "height": 64,
+      "source": "full mark, idle state",
+      "sha256": "0e0472ab4394a8bdcc50f5b60a9c91a396bd159a34c58d9e7132dd9b6b02cd91"
+    },
+    {
+      "path": "apps/linux/AsterLink.Linux.App/Assets/tray-live.png",
+      "kind": "png",
+      "width": 64,
+      "height": 64,
+      "source": "full mark, live state",
+      "sha256": "635f53cbb552fb6dbea8472caef97a7b9cd678bda01b8710c970144f82359c33"
+    },
+    {
+      "path": "apps/linux/packaging/icons/hicolor/128x128/apps/asterlink.png",
+      "kind": "png",
+      "width": 128,
+      "height": 128,
+      "source": "full mark",
+      "sha256": "08ccd8264907d24152c23b3f304bc87383366d4c8e9aad98d526bea6a5626683"
+    },
+    {
+      "path": "apps/linux/packaging/icons/hicolor/16x16/apps/asterlink.png",
+      "kind": "png",
+      "width": 16,
+      "height": 16,
+      "source": "full mark",
+      "sha256": "4337617372c770cf35c3271d8ae8cdda110ede36829367385b090625102f42ed"
+    },
+    {
+      "path": "apps/linux/packaging/icons/hicolor/22x22/apps/asterlink.png",
+      "kind": "png",
+      "width": 22,
+      "height": 22,
+      "source": "full mark",
+      "sha256": "e74e4ce718f13f191c0afbbfced5627210d9203322ecf65f3ab6d7aa69dc495d"
+    },
+    {
+      "path": "apps/linux/packaging/icons/hicolor/24x24/apps/asterlink.png",
+      "kind": "png",
+      "width": 24,
+      "height": 24,
+      "source": "full mark",
+      "sha256": "6463f9102131652240282b7a85bb1b897b0dbc3af7f3c5d45b66a7ac158e4509"
+    },
+    {
+      "path": "apps/linux/packaging/icons/hicolor/256x256/apps/asterlink.png",
+      "kind": "png",
+      "width": 256,
+      "height": 256,
+      "source": "full mark",
+      "sha256": "a5c804a544aa173c67e1589446fabf29a1989d1f3ae544631ab53c281dba1c00"
+    },
+    {
+      "path": "apps/linux/packaging/icons/hicolor/32x32/apps/asterlink.png",
+      "kind": "png",
+      "width": 32,
+      "height": 32,
+      "source": "full mark",
+      "sha256": "50a39a2d3bc7bc8035871a4260c2a6e929244df78d518076afb6775a8074b77b"
+    },
+    {
+      "path": "apps/linux/packaging/icons/hicolor/48x48/apps/asterlink.png",
+      "kind": "png",
+      "width": 48,
+      "height": 48,
+      "source": "full mark",
+      "sha256": "94b34b2bb33e49858bc17a8cc666c5a7a21b79cbe097cd462dfbf83c0cd2366a"
+    },
+    {
+      "path": "apps/linux/packaging/icons/hicolor/512x512/apps/asterlink.png",
+      "kind": "png",
+      "width": 512,
+      "height": 512,
+      "source": "full mark",
+      "sha256": "5380e335eead3a98c6334d5116ad04573aaaad33d332e8efc98a38e2c0feba91"
+    },
+    {
+      "path": "apps/linux/packaging/icons/hicolor/64x64/apps/asterlink.png",
+      "kind": "png",
+      "width": 64,
+      "height": 64,
+      "source": "full mark",
+      "sha256": "635f53cbb552fb6dbea8472caef97a7b9cd678bda01b8710c970144f82359c33"
+    },
+    {
+      "path": "apps/linux/packaging/icons/hicolor/scalable/apps/asterlink.svg",
+      "kind": "svg",
+      "source": "full mark",
+      "sha256": "fe9c09a2f9046db2820c3834c12eb7fc1616c47546a490df6438b2b270b7aad2"
+    },
+    {
       "path": "apps/macos/Branding/AppIcon.icns",
       "kind": "icns",
       "sizes": [

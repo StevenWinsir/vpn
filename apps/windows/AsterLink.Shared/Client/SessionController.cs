@@ -32,6 +32,20 @@ public static class LoginInput
 }
 
 /// <summary>
+/// The platform's own wording for the few sentences that name a system facility (the credential vault, the background
+/// service). The default is the Windows text; the Linux desktop app passes its own (Secret Service, asterlinkd), so the
+/// controller and its rules stay one shared implementation.
+/// </summary>
+public sealed record SessionTexts(string VaultReadFailed, string VaultSaveFailed, string VaultDeleteFailed, Func<string, string> ServiceError)
+{
+    public static SessionTexts Windows { get; } = new(
+        "无法从 Windows 凭据管理器读取密码，请手动输入",
+        "无法保存到 Windows 凭据管理器，本次未记住密码",
+        "无法删除已保存的密码，请在 Windows“凭据管理器”中手动删除",
+        ErrorText.ForService);
+}
+
+/// <summary>
 /// Drives the three pages. It owns no authorization logic: every verdict comes from the Core's snapshot
 /// and the UI only renders it. Passwords live in a local variable for one login call and are never stored
 /// on this object. Methods are meant to be called on the UI thread; continuations then return to it.
@@ -45,6 +59,7 @@ public sealed class SessionController
     private readonly IDeviceIdentity devices;
     private readonly TimeSpan idleInterval;
     private readonly TimeSpan liveInterval;
+    private readonly SessionTexts texts;
 
     private CancellationTokenSource? polling;
     private int autoRelogins;
@@ -53,8 +68,9 @@ public sealed class SessionController
 
     public SessionController(CoreClient client, ClientEnvironmentFacts environment, ICredentialStore credentials,
         ILoginPreferences preferences, IDeviceIdentity devices,
-        TimeSpan? idleInterval = null, TimeSpan? liveInterval = null)
+        TimeSpan? idleInterval = null, TimeSpan? liveInterval = null, SessionTexts? texts = null)
     {
+        this.texts = texts ?? SessionTexts.Windows;
         this.client = client;
         this.environment = environment;
         this.credentials = credentials;
@@ -82,6 +98,12 @@ public sealed class SessionController
     public string? ServiceProblem { get; private set; }
     public string Email { get; set; }
     public bool RememberPassword { get; set; }
+
+    /// <summary>
+    /// Asked once at launch before a remembered password is used (null: always). The Linux app says no while another
+    /// front end of the same user already holds a session, so opening the window never replaces it silently.
+    /// </summary>
+    public Func<bool>? AutomaticSignInAllowed { get; set; }
 
     public static CoreSnapshot EmptySnapshot { get; } = new() { State = "signed_out" };
 
@@ -124,12 +146,12 @@ public sealed class SessionController
         Phase = AppPhase.SignedOut;
         Raise();
 
-        if (Email.Length == 0) return;
+        if (Email.Length == 0 || AutomaticSignInAllowed?.Invoke() == false) return;
         string? saved;
         try { saved = credentials.Read(AccountFor(Email)); }
         catch (CredentialStoreException)
         {
-            Warning = "无法从 Windows 凭据管理器读取密码，请手动输入";
+            Warning = texts.VaultReadFailed;
             Raise();
             return;
         }
@@ -227,7 +249,7 @@ public sealed class SessionController
             }
             catch (CredentialStoreException)
             {
-                Warning = "无法保存到 Windows 凭据管理器，本次未记住密码";
+                Warning = texts.VaultSaveFailed;
                 RememberPassword = false;
                 TryDelete(key);
             }
@@ -258,7 +280,7 @@ public sealed class SessionController
     private void TryDelete(string key)
     {
         try { credentials.Delete(key); }
-        catch (CredentialStoreException) { Warning = "无法删除已保存的密码，请在 Windows“凭据管理器”中手动删除"; }
+        catch (CredentialStoreException) { Warning = texts.VaultDeleteFailed; }
     }
 
     /// <summary>Explicit sign-out also forgets the saved password for this account.</summary>
@@ -508,12 +530,12 @@ public sealed class SessionController
     private static string CleanMessage(IpcCommandException error) =>
         error.Message.StartsWith(error.Code + ": ", StringComparison.Ordinal) ? error.Message[(error.Code.Length + 2)..] : error.Message;
 
-    private static string Describe(Exception error) => error switch
+    private string Describe(Exception error) => error switch
     {
-        IpcCommandException command when IsServiceCode(command.Code) => ErrorText.ForService(command.Code),
+        IpcCommandException command when IsServiceCode(command.Code) => texts.ServiceError(command.Code),
         IpcCommandException command => CleanMessage(command) is { Length: > 0 } text ? text : "操作失败，请稍后重试",
-        CoreUnavailableException unavailable => ErrorText.ForService(unavailable.Code),
-        _ => ErrorText.ForService(""),
+        CoreUnavailableException unavailable => texts.ServiceError(unavailable.Code),
+        _ => texts.ServiceError(""),
     };
 }
 

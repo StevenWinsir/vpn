@@ -11,6 +11,11 @@
 //            apps/windows/Packaging      installer wizard small images (55 and 110 px)
 //   iOS      apps/ios/AsterLink/Assets.xcassets  AppIcon (light, dark, tinted), LaunchMark
 //   Android  apps/android/app/src/main/res/drawable  launcher foreground, notification icon
+//   Linux    apps/linux/packaging/icons/hicolor  app icon, 16-512 px PNG and scalable SVG
+//            apps/linux/AsterLink.Linux.App/Assets  window icon, tray-{idle,live,error}.png
+//
+// `--only=linux` regenerates the Linux files alone and keeps every other manifest entry as it is
+// (a new platform must not churn the committed icons of the others).
 //
 // Two shapes are derived from the source: the full mark (tile + shield) and the glyph (the shield
 // only: the first element, the tile, is stripped). Nothing else is drawn by hand.
@@ -177,7 +182,15 @@ export function androidGlyph(glyph, { size, scale, comment }) {
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
+// Linux: hicolor sizes of the freedesktop icon theme, plus the window icon and the tray pictures
+// (StatusNotifierItem hosts scale one picture, so a single 64 px PNG per state).
+export const linuxHicolorSizes = [16, 22, 24, 32, 48, 64, 128, 256, 512];
+export const linuxPrefixes = ['apps/linux/'];
+
 async function main() {
+  const only = process.argv.find((a) => a.startsWith('--only='))?.slice('--only='.length);
+  if (only && only !== 'linux') throw new Error(`--only=${only}: only "linux" is supported`);
+  const want = (platform) => !only || only === platform;
   const { chromium } = await import('@playwright/test');
   const svg = readFileSync(sourcePath, 'utf8');
   const { viewBox, tile, rect, glyph } = shapes(svg);
@@ -194,127 +207,160 @@ async function main() {
     process.env.PLAYWRIGHT_CHROME_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROME_PATH } : {},
   );
   try {
-    // macOS: the 1024 canvas holds an 824 rounded tile with a soft shadow (the macOS icon grid).
-    const macIcon = async (size) => {
-      const tileSize = (size * 824) / 1024;
-      const offset = (size * 100) / 1024;
-      const shadow = `filter:drop-shadow(0 ${size * 0.0098}px ${size * 0.0195}px rgba(0,0,0,0.28))`;
-      return shot(
-        browser,
-        size,
-        `<div style="position:absolute;left:${offset}px;top:${offset}px">${image(full, tileSize, shadow)}</div>`,
-      );
-    };
-    const macSizes = [...new Set(icnsTypes.map(([, size]) => size))];
-    const macPngs = new Map();
-    for (const size of macSizes) macPngs.set(size, await macIcon(size));
-    emit('apps/macos/Branding/AppIcon.icns', icns(macPngs), 'icns', {
-      sizes: macSizes,
-      source: 'full mark on the macOS icon grid',
-    });
+    if (!only) {
+      // macOS: the 1024 canvas holds an 824 rounded tile with a soft shadow (the macOS icon grid).
+      const macIcon = async (size) => {
+        const tileSize = (size * 824) / 1024;
+        const offset = (size * 100) / 1024;
+        const shadow = `filter:drop-shadow(0 ${size * 0.0098}px ${size * 0.0195}px rgba(0,0,0,0.28))`;
+        return shot(
+          browser,
+          size,
+          `<div style="position:absolute;left:${offset}px;top:${offset}px">${image(full, tileSize, shadow)}</div>`,
+        );
+      };
+      const macSizes = [...new Set(icnsTypes.map(([, size]) => size))];
+      const macPngs = new Map();
+      for (const size of macSizes) macPngs.set(size, await macIcon(size));
+      emit('apps/macos/Branding/AppIcon.icns', icns(macPngs), 'icns', {
+        sizes: macSizes,
+        source: 'full mark on the macOS icon grid',
+      });
 
-    // macOS menu bar: black-on-transparent template images, 18 pt, 1x and 2x.
-    const parts = glyphParts(glyph);
-    const [dx, dy, dr] = parts.dot;
-    const ink = '#000000';
-    const outline = (inner) =>
-      `<g fill="none" stroke="${ink}" stroke-linecap="round" stroke-linejoin="round" stroke-width="${parts.width}">${inner}</g>`;
-    const menuStates = {
-      Idle: outline(`<path d="${parts.shield}"/><path d="${parts.stem}"/>`) +
-        `<circle cx="${dx}" cy="${dy}" r="${dr}" fill="${ink}"/>`,
-      Active:
-        `<mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64"><rect width="64" height="64" fill="#fff"/>` +
-        `<path d="${parts.stem}" stroke="#000" stroke-width="${parts.width}" stroke-linecap="round" fill="none"/>` +
-        `<circle cx="${dx}" cy="${dy}" r="${dr}" fill="#000"/></mask>` +
-        `<path d="${parts.shield}" fill="${ink}" stroke="${ink}" stroke-width="${parts.width}" stroke-linecap="round" stroke-linejoin="round" mask="url(#m)"/>`,
-      Error: outline(`<path d="${parts.shield}"/><path d="M32 22v9"/>`) +
-        `<circle cx="32" cy="39" r="2.6" fill="${ink}"/>`,
-    };
-    for (const [name, inner] of Object.entries(menuStates)) {
-      const art = svgOf('10 10 44 44', inner);
-      for (const [scale, suffix] of [[1, ''], [2, '@2x']]) {
-        const size = 18 * scale;
-        emit(`apps/macos/Branding/MenuBar${name}Template${suffix}.png`, await shot(browser, size, image(art, size)), 'png', {
+      // macOS menu bar: black-on-transparent template images, 18 pt, 1x and 2x.
+      const parts = glyphParts(glyph);
+      const [dx, dy, dr] = parts.dot;
+      const ink = '#000000';
+      const outline = (inner) =>
+        `<g fill="none" stroke="${ink}" stroke-linecap="round" stroke-linejoin="round" stroke-width="${parts.width}">${inner}</g>`;
+      const menuStates = {
+        Idle: outline(`<path d="${parts.shield}"/><path d="${parts.stem}"/>`) +
+          `<circle cx="${dx}" cy="${dy}" r="${dr}" fill="${ink}"/>`,
+        Active:
+          `<mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64"><rect width="64" height="64" fill="#fff"/>` +
+          `<path d="${parts.stem}" stroke="#000" stroke-width="${parts.width}" stroke-linecap="round" fill="none"/>` +
+          `<circle cx="${dx}" cy="${dy}" r="${dr}" fill="#000"/></mask>` +
+          `<path d="${parts.shield}" fill="${ink}" stroke="${ink}" stroke-width="${parts.width}" stroke-linecap="round" stroke-linejoin="round" mask="url(#m)"/>`,
+        Error: outline(`<path d="${parts.shield}"/><path d="M32 22v9"/>`) +
+          `<circle cx="32" cy="39" r="2.6" fill="${ink}"/>`,
+      };
+      for (const [name, inner] of Object.entries(menuStates)) {
+        const art = svgOf('10 10 44 44', inner);
+        for (const [scale, suffix] of [[1, ''], [2, '@2x']]) {
+          const size = 18 * scale;
+          emit(`apps/macos/Branding/MenuBar${name}Template${suffix}.png`, await shot(browser, size, image(art, size)), 'png', {
+            width: size,
+            height: size,
+            source: 'glyph, template image',
+          });
+        }
+      }
+
+      // Windows: the app icon is the full mark (Windows applies no mask).
+      const render = async (art, size) => ({ size, data: await shot(browser, size, image(art, size)) });
+      const appSizes = [16, 20, 24, 32, 40, 48, 64, 96, 256];
+      const appIcon = [];
+      for (const size of appSizes) appIcon.push(await render(full, size));
+      emit('apps/windows/AsterLink.App/Assets/AsterLink.ico', ico(appIcon), 'ico', {
+        sizes: appSizes,
+        source: 'full mark',
+      });
+      const traySizes = [16, 20, 24, 32];
+      const trayArt = {
+        idle: svgOf(viewBox, rect.replace(tile, colors.neutral) + glyph),
+        live: full,
+        error: svgOf(
+          viewBox,
+          rect + glyph + `<circle cx="50" cy="50" r="11" fill="${colors.alert}" stroke="#ffffff" stroke-width="2.5"/>`,
+        ),
+      };
+      for (const [state, art] of Object.entries(trayArt)) {
+        const frames = [];
+        for (const size of traySizes) frames.push(await render(art, size));
+        emit(`apps/windows/AsterLink.App/Assets/tray-${state}.ico`, ico(frames), 'ico', {
+          sizes: traySizes,
+          source: `full mark, ${state} state`,
+        });
+      }
+      for (const size of [55, 110]) {
+        emit(`apps/windows/Packaging/wizard-small-${size}.bmp`, bmp(await pixels(browser, full, size, '#ffffff'), size), 'bmp', {
           width: size,
           height: size,
-          source: 'glyph, template image',
+          source: 'full mark on white',
+        });
+      }
+
+      // iOS: the system rounds the light icon, so it is a full-bleed square; dark and tinted are
+      // transparent with the glyph alone (the system supplies the backdrop).
+      const squareTile = rect.replace(/\srx="[^"]*"/, '');
+      const ios = 'apps/ios/AsterLink/Assets.xcassets';
+      emit(`${ios}/AppIcon.appiconset/light.png`, await shot(browser, 1024, image(svgOf(viewBox, squareTile + glyph), 1024), tile), 'png', {
+        width: 1024, height: 1024, opaque: true, source: 'full mark, square',
+      });
+      emit(`${ios}/AppIcon.appiconset/dark.png`, await shot(browser, 1024, image(svgOf(viewBox, recolor(glyph, colors.white, colors.brandDark)), 1024)), 'png', {
+        width: 1024, height: 1024, source: 'glyph in the dark-scheme brand colour',
+      });
+      emit(`${ios}/AppIcon.appiconset/tinted.png`, await shot(browser, 1024, image(svgOf(viewBox, glyph), 1024)), 'png', {
+        width: 1024, height: 1024, source: 'glyph, white (the system tints it)',
+      });
+      emit(`${ios}/LaunchMark.imageset/launch-mark.png`, await shot(browser, 240, image(full, 240)), 'png', {
+        width: 240, height: 240, source: 'full mark',
+      });
+
+      // Android.
+      const res = 'apps/android/app/src/main/res/drawable';
+      emit(
+        `${res}/ic_launcher_foreground.xml`,
+        androidGlyph(glyph, { size: 108, scale: 1.4, comment: 'Launcher foreground: the brand glyph inside the 66 dp safe zone of the 108 dp adaptive canvas.' }),
+        'android-vector',
+        { source: 'glyph' },
+      );
+      emit(
+        `${res}/ic_notification.xml`,
+        androidGlyph(glyph, { size: 24, scale: 0.55, comment: 'Notification and Quick Settings icon: a white silhouette (the system only uses its alpha).' }),
+        'android-vector',
+        { source: 'glyph' },
+      );
+    }
+
+    if (want('linux')) {
+      const hicolor = 'apps/linux/packaging/icons/hicolor';
+      for (const size of linuxHicolorSizes) {
+        emit(`${hicolor}/${size}x${size}/apps/asterlink.png`, await shot(browser, size, image(full, size)), 'png', {
+          width: size, height: size, source: 'full mark',
+        });
+      }
+      emit(`${hicolor}/scalable/apps/asterlink.svg`, Buffer.from(full + '\n'), 'svg', { source: 'full mark' });
+      const assets = 'apps/linux/AsterLink.Linux.App/Assets';
+      emit(`${assets}/AsterLink.png`, await shot(browser, 256, image(full, 256)), 'png', { width: 256, height: 256, source: 'full mark' });
+      const linuxTray = {
+        idle: svgOf(viewBox, rect.replace(tile, colors.neutral) + glyph),
+        live: full,
+        error: svgOf(
+          viewBox,
+          rect + glyph + `<circle cx="50" cy="50" r="11" fill="${colors.alert}" stroke="#ffffff" stroke-width="2.5"/>`,
+        ),
+      };
+      for (const [state, art] of Object.entries(linuxTray)) {
+        emit(`${assets}/tray-${state}.png`, await shot(browser, 64, image(art, 64)), 'png', {
+          width: 64, height: 64, source: `full mark, ${state} state`,
         });
       }
     }
-
-    // Windows: the app icon is the full mark (Windows applies no mask).
-    const render = async (art, size) => ({ size, data: await shot(browser, size, image(art, size)) });
-    const appSizes = [16, 20, 24, 32, 40, 48, 64, 96, 256];
-    const appIcon = [];
-    for (const size of appSizes) appIcon.push(await render(full, size));
-    emit('apps/windows/AsterLink.App/Assets/AsterLink.ico', ico(appIcon), 'ico', {
-      sizes: appSizes,
-      source: 'full mark',
-    });
-    const traySizes = [16, 20, 24, 32];
-    const trayArt = {
-      idle: svgOf(viewBox, rect.replace(tile, colors.neutral) + glyph),
-      live: full,
-      error: svgOf(
-        viewBox,
-        rect + glyph + `<circle cx="50" cy="50" r="11" fill="${colors.alert}" stroke="#ffffff" stroke-width="2.5"/>`,
-      ),
-    };
-    for (const [state, art] of Object.entries(trayArt)) {
-      const frames = [];
-      for (const size of traySizes) frames.push(await render(art, size));
-      emit(`apps/windows/AsterLink.App/Assets/tray-${state}.ico`, ico(frames), 'ico', {
-        sizes: traySizes,
-        source: `full mark, ${state} state`,
-      });
-    }
-    for (const size of [55, 110]) {
-      emit(`apps/windows/Packaging/wizard-small-${size}.bmp`, bmp(await pixels(browser, full, size, '#ffffff'), size), 'bmp', {
-        width: size,
-        height: size,
-        source: 'full mark on white',
-      });
-    }
-
-    // iOS: the system rounds the light icon, so it is a full-bleed square; dark and tinted are
-    // transparent with the glyph alone (the system supplies the backdrop).
-    const squareTile = rect.replace(/\srx="[^"]*"/, '');
-    const ios = 'apps/ios/AsterLink/Assets.xcassets';
-    emit(`${ios}/AppIcon.appiconset/light.png`, await shot(browser, 1024, image(svgOf(viewBox, squareTile + glyph), 1024), tile), 'png', {
-      width: 1024, height: 1024, opaque: true, source: 'full mark, square',
-    });
-    emit(`${ios}/AppIcon.appiconset/dark.png`, await shot(browser, 1024, image(svgOf(viewBox, recolor(glyph, colors.white, colors.brandDark)), 1024)), 'png', {
-      width: 1024, height: 1024, source: 'glyph in the dark-scheme brand colour',
-    });
-    emit(`${ios}/AppIcon.appiconset/tinted.png`, await shot(browser, 1024, image(svgOf(viewBox, glyph), 1024)), 'png', {
-      width: 1024, height: 1024, source: 'glyph, white (the system tints it)',
-    });
-    emit(`${ios}/LaunchMark.imageset/launch-mark.png`, await shot(browser, 240, image(full, 240)), 'png', {
-      width: 240, height: 240, source: 'full mark',
-    });
-
-    // Android.
-    const res = 'apps/android/app/src/main/res/drawable';
-    emit(
-      `${res}/ic_launcher_foreground.xml`,
-      androidGlyph(glyph, { size: 108, scale: 1.4, comment: 'Launcher foreground: the brand glyph inside the 66 dp safe zone of the 108 dp adaptive canvas.' }),
-      'android-vector',
-      { source: 'glyph' },
-    );
-    emit(
-      `${res}/ic_notification.xml`,
-      androidGlyph(glyph, { size: 24, scale: 0.55, comment: 'Notification and Quick Settings icon: a white silhouette (the system only uses its alpha).' }),
-      'android-vector',
-      { source: 'glyph' },
-    );
   } finally {
     await browser.close();
   }
 
+  // With --only, the other platforms' entries are carried over unchanged.
+  const kept = only
+    ? JSON.parse(readFileSync(at('apps/brand-manifest.json'), 'utf8')).files.filter(
+        (file) => !linuxPrefixes.some((prefix) => file.path.startsWith(prefix)),
+      )
+    : [];
   const body = {
     generator: 'frontend/scripts/brand-apps.mjs',
     source: { path: 'frontend/brand/mark.svg', sha256: sha256(readFileSync(sourcePath)) },
-    files: manifest.sort((a, b) => a.path.localeCompare(b.path)),
+    files: [...kept, ...manifest].sort((a, b) => a.path.localeCompare(b.path)),
   };
   writeFileSync(at('apps/brand-manifest.json'), JSON.stringify(body, null, 2) + '\n');
   console.log(`app icons regenerated from brand/mark.svg (${manifest.length} files)`);

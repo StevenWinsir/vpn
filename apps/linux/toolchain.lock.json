@@ -24,14 +24,18 @@
   "dotnet": {
     "sdk": "10.0.401",
     "rid": ["linux-x64", "linux-arm64"],
-    "verified": "same SDK as apps/windows/global.json (shared AsterLink.Shared); not yet used on Linux - first build in round 6"
+    "verified": "same SDK as apps/windows/global.json (shared AsterLink.Shared); since round 6 (2026-12-02) the desktop app, the platform library and their tests build and run with it on macOS and on the linux.yml gui job (Ubuntu 24.04), and the self-contained linux-x64 window is published with it"
   },
   "avalonia": {
     "version": "12.1.6",
     "channel": "stable",
     "published": "2026-11-09",
     "source": "https://api.nuget.org/v3-flatcontainer/avalonia/index.json",
-    "verified": "read from the NuGet feed on 2026-11-30 (12.2.0 of 2026-11-23 exists; the older patch line is preferred for stability); not yet built - re-check in round 6"
+    "verified": "read from the NuGet feed on 2026-11-30 (12.2.0 of 2026-11-23 exists; the older patch line is preferred for stability); round 6 (2026-12-02) builds the app with exactly this version (packages.lock.json, locked-mode restore) on macOS and on the linux.yml gui job, draws every page with its headless renderer and runs the real window on Xvfb"
+  },
+  "tmds_dbus_protocol": {
+    "version": "0.94.1",
+    "verified": "the D-Bus library the UI framework 12.1.6 itself depends on (tray, accessibility bridge); round 6 references the same version for the Secret Service, the tray host check and notifications, locked in packages.lock.json"
   },
   "nfpm": {
     "version": "2.49.0",

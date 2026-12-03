@@ -1,0 +1,37 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="using:AsterLink.Linux.App"
+             xmlns:ui="using:AsterLink.Linux.App.Controls"
+             x:Class="AsterLink.Linux.App.Controls.DaemonCard"
+             x:DataType="app:DaemonPanel">
+    <!-- The background service card: one reason, the one thing that helps (a command to copy when the service is stopped),
+         and "重新检测". DataContext is the DaemonPanel. -->
+    <Border CornerRadius="12" BorderThickness="1" Padding="18,16" Background="{DynamicResource WarnBackgroundBrush}" BorderBrush="{DynamicResource WarnBorderBrush}">
+        <Grid ColumnDefinitions="Auto,*">
+            <Border Width="34" Height="34" CornerRadius="17" Background="{DynamicResource SurfaceBrush}" VerticalAlignment="Top">
+                <ui:Glyph Data="{StaticResource IconShieldCheck}" Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center"
+                          Foreground="{DynamicResource WarnTextBrush}" />
+            </Border>
+            <StackPanel Grid.Column="1" Margin="14,0,0,0">
+                <TextBlock Text="{Binding State}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
+                           AutomationProperties.AutomationId="ServiceState" />
+                <TextBlock Text="{Binding Message}" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0"
+                           IsVisible="{Binding HasMessage}" AutomationProperties.AutomationId="ServiceMessage" />
+                <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1" CornerRadius="6"
+                        Padding="10,6" Margin="0,8,0,0" IsVisible="{Binding HasCommandLine}">
+                    <SelectableTextBlock Text="{Binding CommandLine}" FontFamily="monospace" FontSize="13" AutomationProperties.AutomationId="ServiceCommand" />
+                </Border>
+                <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="{DynamicResource WarnTextBrush}" Margin="0,6,0,0"
+                           IsVisible="{Binding HasDetail}" AutomationProperties.AutomationId="ServiceDetail" />
+                <WrapPanel Margin="0,12,0,0">
+                    <Button Classes="primary" Content="{Binding ActionLabel}" Command="{Binding ActionCommand}" Margin="0,0,8,0"
+                            IsVisible="{Binding HasAction}" AutomationProperties.AutomationId="ServiceAction" />
+                    <Button Command="{Binding RefreshCommand}" AutomationProperties.AutomationId="ServiceRefresh" AutomationProperties.Name="重新检测">
+                        <ui:Labeled Icon="{StaticResource IconRefresh}" Text="重新检测" />
+                    </Button>
+                </WrapPanel>
+                <ProgressBar IsIndeterminate="True" Margin="0,12,0,0" IsVisible="{Binding Busy}" AutomationProperties.Name="正在检查" />
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

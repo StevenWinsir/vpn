@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The Linux desktop app's tests (handoff_linux.md round 6, L6-01/L6-03): the daemon transport against a scripted socket,
+       the keyring crypto, the preferences on disk, the view model, and a scan that no password reaches a file. Plain net10.0:
+       they run on any Linux CI runner and on a developer's Mac; the live keyring tests run only when ASTERLINK_KEYRING_TEST=1. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>AsterLink.Linux.Tests</RootNamespace>
+    <!-- The same globalization mode as the app (8.6): the Formatting checks below prove the output does not change. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <ProjectReference Include="..\AsterLink.Linux.Platform\AsterLink.Linux.Platform.csproj" />
+    <ProjectReference Include="..\AsterLink.Linux.App\AsterLink.Linux.App.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <!-- The scripted Core and memory stores of the shared test suite, linked (one source), not copied. -->
+    <Compile Include="..\..\windows\AsterLink.Tests\ClientSupport.cs" Link="Shared\ClientSupport.cs" />
+  </ItemGroup>
+
+</Project>

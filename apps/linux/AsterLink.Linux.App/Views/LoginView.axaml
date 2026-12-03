@@ -1,0 +1,100 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="using:AsterLink.Linux.App"
+             xmlns:ui="using:AsterLink.Linux.App.Controls"
+             x:Class="AsterLink.Linux.App.Views.LoginView"
+             x:DataType="app:AppViewModel">
+    <!-- Two columns as on Windows: the website's dark brand story on the left, the sign-in card on the right. -->
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="5*" MinWidth="320" MaxWidth="440" />
+            <ColumnDefinition Width="7*" />
+        </Grid.ColumnDefinitions>
+
+        <Border Background="{DynamicResource StoryBackgroundBrush}">
+            <DockPanel Margin="36,36,36,28" LastChildFill="False">
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="14">
+                    <ui:BrandMark Width="34" Height="34" />
+                    <TextBlock Text="AsterLink" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"
+                               Foreground="{DynamicResource StoryTextBrush}" AutomationProperties.AutomationId="Title" />
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Top" Margin="0,64,0,0">
+                    <TextBlock Text="住宅原生 IP · 专线稳定连接" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource StoryCheckBrush}" />
+                    <TextBlock FontSize="28" FontWeight="SemiBold" LineHeight="38" Margin="0,10,0,0" Foreground="{DynamicResource StoryTextBrush}"
+                               Text="住宅原生 IP&#10;专线加持，稳定在线" />
+                    <TextBlock Text="一个账户，手机与电脑随时安全连接；线路、流量与订阅一目了然。" FontSize="14" LineHeight="22" Margin="0,14,0,0"
+                               Foreground="{DynamicResource StoryCopyBrush}" />
+                    <StackPanel Margin="0,24,0,0" Spacing="12">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <ui:Glyph Data="{StaticResource IconCheck}" Width="16" Height="16" Foreground="{DynamicResource StoryCheckBrush}" />
+                            <TextBlock Text="全平台客户端，一个账户通用" FontSize="13" Foreground="{DynamicResource StoryTextBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <ui:Glyph Data="{StaticResource IconCheck}" Width="16" Height="16" Foreground="{DynamicResource StoryCheckBrush}" />
+                            <TextBlock Text="线路倍率公开，计费清晰透明" FontSize="13" Foreground="{DynamicResource StoryTextBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <ui:Glyph Data="{StaticResource IconCheck}" Width="16" Height="16" Foreground="{DynamicResource StoryCheckBrush}" />
+                            <TextBlock Text="邮箱验证与登录记录，账户更安全" FontSize="13" Foreground="{DynamicResource StoryTextBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="6">
+                    <TextBlock Text="{Binding VersionText}" FontSize="12" Foreground="{DynamicResource StoryCopyBrush}" AutomationProperties.AutomationId="LoginVersion" />
+                    <TextBlock Text="{Binding DevelopmentMarker}" FontSize="12" Foreground="{DynamicResource StoryCopyBrush}" IsVisible="{Binding IsDevelopmentBuild}" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Background="{DynamicResource BackgroundBrush}">
+            <StackPanel Width="380" Margin="0,40,0,40" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <!-- First run / trouble: the background service card, only while asterlinkd is not ready. -->
+                <Panel IsVisible="{Binding ShowServiceCard}" Margin="0,0,0,20">
+                    <ui:DaemonCard DataContext="{Binding Daemon}" />
+                </Panel>
+
+                <TextBlock Classes="page-title" Text="登录 AsterLink" FontSize="24" />
+                <TextBlock Classes="page-subtitle" Text="使用你在官网注册的邮箱和密码登录" Margin="0,6,0,24" />
+
+                <ui:NoticeBar Text="{Binding ExistingSessionText}" Kind="info" Margin="0,0,0,16" AutomationProperties.AutomationId="ExistingSession" />
+
+                <TextBlock Classes="field-label" Text="邮箱" />
+                <TextBox Name="EmailBox" Text="{Binding Email}" PlaceholderText="name@example.com" MaxLength="254"
+                         AutomationProperties.AutomationId="Email" AutomationProperties.Name="邮箱" IsEnabled="{Binding LoginEnabled}" />
+
+                <TextBlock Classes="field-label" Text="密码" Margin="0,16,0,6" />
+                <Grid>
+                    <!-- The password lives in this box only: read once on submit, cleared after a successful sign-in, never bound. -->
+                    <TextBox Name="PasswordBox" PasswordChar="•" MaxLength="72" Padding="10,0,40,0" AutomationProperties.AutomationId="Password"
+                             AutomationProperties.Name="密码" IsEnabled="{Binding LoginEnabled}" />
+                    <Button Name="RevealButton" Classes="icon" HorizontalAlignment="Right" Margin="0,0,4,0" Click="OnReveal" IsEnabled="{Binding LoginEnabled}"
+                            AutomationProperties.AutomationId="RevealPassword" AutomationProperties.Name="显示密码" ToolTip.Tip="显示密码">
+                        <ui:Glyph Name="RevealGlyph" Data="{StaticResource IconEye}" Width="16" Height="16" />
+                    </Button>
+                </Grid>
+
+                <CheckBox Content="记住密码" Margin="0,16,0,0" IsChecked="{Binding RememberPassword}" IsEnabled="{Binding RememberEnabled}"
+                          AutomationProperties.AutomationId="Remember" />
+                <TextBlock Classes="caption" Text="{Binding RememberUnavailableText}" Margin="28,2,0,0" IsVisible="{Binding HasRememberUnavailable}"
+                           AutomationProperties.AutomationId="RememberUnavailable" />
+
+                <Button Name="SubmitButton" Classes="primary" Content="{Binding LoginButtonText}" MinHeight="40" HorizontalAlignment="Stretch"
+                        Margin="0,22,0,0" IsDefault="True" IsEnabled="{Binding LoginEnabled}" Click="OnSubmit" AutomationProperties.AutomationId="Login" />
+                <ProgressBar IsIndeterminate="True" Margin="0,10,0,0" Height="3" MinHeight="3" IsVisible="{Binding LoginBusy}"
+                             AutomationProperties.Name="{Binding StartingText}" />
+
+                <TextBlock Classes="caption" Text="{Binding StartingText}" Margin="0,10,0,0" HorizontalAlignment="Center" IsVisible="{Binding HasStartingText}" />
+                <ui:NoticeBar Text="{Binding LoginMessage}" Kind="danger" Margin="0,14,0,0" AutomationProperties.AutomationId="LoginMessage" />
+                <ui:NoticeBar Text="{Binding LoginWarning}" Kind="warning" Margin="0,10,0,0" AutomationProperties.AutomationId="LoginWarning" />
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,24,0,0" Spacing="4">
+                    <Button Classes="link" Content="注册账号" Command="{Binding OpenRegisterCommand}" AutomationProperties.AutomationId="Register" />
+                    <TextBlock Classes="faint" Text="·" VerticalAlignment="Center" />
+                    <Button Classes="link" Content="忘记密码" Command="{Binding OpenForgotPasswordCommand}" AutomationProperties.AutomationId="ForgotPassword" />
+                    <TextBlock Classes="faint" Text="·" VerticalAlignment="Center" />
+                    <Button Classes="link" Content="购买套餐" Command="{Binding OpenPlansCommand}" AutomationProperties.AutomationId="BuyPlan" />
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

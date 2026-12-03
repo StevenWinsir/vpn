@@ -38,6 +38,15 @@ Implemented suites (round 1):
       exit codes (L4-06); asterlink-billtest B01/B02 on Linux
   cli-container (round 4; Linux runner with Docker): builds the tools and the backend world, boots the systemd image with
     PostgreSQL as a privileged throw-away container and runs the cli suite inside it
+  gui (round 6; a Linux runner with the .NET SDK, Xvfb, dbus and gnome-keyring; see scripts/linux/gui_suite.py)
+    * the Avalonia desktop app: locked restore, Release build with warnings as errors, the Linux and the shared C# tests
+      (L6-01); every page and state drawn by the design preview with its words, the copy rules and no clipping (L6-02); the
+      real window on Xvfb with and without a Secret Service, the encrypted session against gnome-keyring (L6-03); the brand
+      and copy guards (L6-04); publishes the test build of the window for gui-container
+  gui-desktop (round 6; root INSIDE the throw-away systemd machine with the backend world, the window from gui)
+    * the installed window driven through AT-SPI on Xvfb: sign-in, line, connect, traffic, disconnect with an exact ledger,
+      tray menu, close to tray with its notification, close without a tray asks and quits (L6-05); no plaintext (L6-03)
+  gui-container (round 6; Linux runner with Docker): runs gui-desktop inside the privileged throw-away container
   probe (Linux only, root and --allow-network-changes; CI runners only)
     * builds a throw-away namespace topology (an 'internet' namespace with the controlled node, a traffic sink and
       an on-link 'router' resolver; a 'server' namespace whose only interface leads there) and runs
@@ -71,6 +80,7 @@ import daemon_suite  # noqa: E402
 import cli_suite  # noqa: E402
 import package_suite  # noqa: E402
 import soak_linux  # noqa: E402
+import gui_suite  # noqa: E402
 
 EXIT_PASS, EXIT_FAIL, EXIT_BLOCKED = 0, 1, 3
 results = []
@@ -107,6 +117,17 @@ def run_foundation():
 
     sdk = json.loads((ROOT / 'apps' / 'windows' / 'global.json').read_text())['sdk']['version']
     record('lock.dotnet', lock['dotnet']['sdk'] == sdk, 'lock=%s apps/windows/global.json=%s' % (lock['dotnet']['sdk'], sdk))
+
+    # Round 6: the desktop app builds with exactly the locked UI framework and D-Bus library (and restores them in locked mode).
+    packages = {}
+    for project in ('AsterLink.Linux.App', 'AsterLink.Linux.Platform'):
+        for name, version in re.findall(r'<PackageReference Include="([^"]+)" Version="([^"]+)"', (LINUX / project / ('%s.csproj' % project)).read_text()):
+            packages.setdefault(name, set()).add(version)
+    avalonia = {v for n, vs in packages.items() if n.startswith('Avalonia') for v in vs}
+    record('lock.desktop', avalonia == {lock['avalonia']['version']} and packages.get('Tmds.DBus.Protocol') == {lock['tmds_dbus_protocol']['version']}
+           and all((LINUX / p / 'packages.lock.json').is_file() for p in ('AsterLink.Linux.App', 'AsterLink.Linux.Platform', 'AsterLink.Linux.Tests')),
+           'Avalonia packages %s, Tmds.DBus.Protocol %s; lock pins %s / %s; packages.lock.json for the app, the platform library and the tests' % (
+               sorted(avalonia), sorted(packages.get('Tmds.DBus.Protocol', [])), lock['avalonia']['version'], lock['tmds_dbus_protocol']['version']))
 
     workflow = linux_yml.read_text()
     runners = set(re.findall(r'\bubuntu-\d\d\.\d\d(?:-arm)?\b', workflow))
@@ -580,6 +601,13 @@ CMD ["/sbin/init"]
 CLI_IMAGE = 'asterlink-systemd-pg:ubuntu-24.04'
 CLI_DOCKERFILE = SYSTEMD_DOCKERFILE.replace('passwd >/dev/null', 'passwd postgresql >/dev/null').replace(
     'console-getty.service systemd-firstboot.service', 'console-getty.service systemd-firstboot.service postgresql.service')
+# Round 6: the same machine with a desktop for the window: a virtual display, a session bus, the accessibility bus and its
+# Python bindings (the test drives the window as assistive technology does), xdotool and ImageMagick for input fallback and
+# screenshots, the fonts the app's font chain names first, and the libraries the UI framework loads.
+GUI_IMAGE = 'asterlink-systemd-gui:ubuntu-24.04'
+GUI_DOCKERFILE = CLI_DOCKERFILE.replace('passwd postgresql >/dev/null', 'passwd postgresql xvfb xauth dbus-x11 at-spi2-core python3-gi gir1.2-atspi-2.0 '
+                                        'python3-xlib xdotool imagemagick fonts-noto-cjk fontconfig libfontconfig1 libice6 libsm6 libx11-6 '
+                                        'libxcursor1 libxrandr2 libxi6 libxext6 libxrender1 libgl1 >/dev/null')
 
 
 def hand_back_tree(out: Path):
@@ -601,18 +629,21 @@ def run_systemd_container(args, suite='systemd'):
     """L3-02..L3-05: the systemd suite inside a privileged Ubuntu 24.04 container booted with systemd as PID 1. The container is
     the throw-away machine; the runner's own systemd and network are never touched. Round 4 runs the cli suite the same way, in
     an image that also has PostgreSQL."""
-    label = {'systemd': 'systemd-container', 'cli': 'cli-container', 'soak': 'soak-container'}[suite]
+    label = {'systemd': 'systemd-container', 'cli': 'cli-container', 'soak': 'soak-container', 'gui-desktop': 'gui-container'}[suite]
     if not shutil.which('docker') or not sys.platform.startswith('linux'):
         record(label, False, 'needs a Linux runner with Docker', status='BLOCKED')
         return
     out = Path(args.out or 'artifacts/native-linux/' + label).resolve()
     out.mkdir(parents=True, exist_ok=True)
     try:
-        tools = {'systemd': daemon_suite, 'cli': cli_suite, 'soak': soak_linux}[suite].build_tools(out, host_arch(), linux_native)
+        if suite == 'gui-desktop':
+            tools = gui_suite.build_tools(out, host_arch(), linux_native, args.gui_publish and Path(args.gui_publish).resolve())
+        else:
+            tools = {'systemd': daemon_suite, 'cli': cli_suite, 'soak': soak_linux}[suite].build_tools(out, host_arch(), linux_native)
     except RuntimeError as error:
         record(label + '.build', False, str(error)[-1500:])
         return
-    image, dockerfile = (SYSTEMD_IMAGE, SYSTEMD_DOCKERFILE) if suite == 'systemd' else (CLI_IMAGE, CLI_DOCKERFILE)
+    image, dockerfile = {'systemd': (SYSTEMD_IMAGE, SYSTEMD_DOCKERFILE), 'gui-desktop': (GUI_IMAGE, GUI_DOCKERFILE)}.get(suite, (CLI_IMAGE, CLI_DOCKERFILE))
     built = subprocess.run(['docker', 'build', '-q', '-t', image, '-'], input=dockerfile, capture_output=True, text=True, timeout=900)
     if built.returncode != 0:
         record(label + '.image', False, built.stderr[-1500:])
@@ -847,7 +878,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--suite', action='append', choices=['foundation', 'core', 'probe', 'netsim', 'dns', 'container', 'systemd', 'package', 'package-matrix', 'package-machine',
                                                              'soak', 'soak-container',
-                                                             'systemd-container', 'selinux-vm', 'cli', 'cli-container'], required=True)
+                                                             'systemd-container', 'selinux-vm', 'cli', 'cli-container',
+                                                             'gui', 'gui-desktop', 'gui-container'], required=True)
     parser.add_argument('--out', help='output directory for build products / probe reports')
     parser.add_argument('--allow-network-changes', action='store_true', help='probe/netsim/dns: allowed to build throw-away namespaces')
     parser.add_argument('--report', help='write the results as JSON here')
@@ -860,6 +892,7 @@ def main():
     parser.add_argument('--container', choices=sorted(CONTAINERS), help='container: which matrix entry')
     parser.add_argument('--machine', choices=['container', 'vm'], default='container', help='systemd: the kind of throw-away machine it runs in')
     parser.add_argument('--distro', choices=sorted(package_suite.DISTROS), help='package-matrix / package-machine: which distribution')
+    parser.add_argument('--gui-publish', help='gui-container: the published window the gui suite wrote (OUT/publish)')
     args = parser.parse_args()
     for suite in args.suite:
         {'foundation': run_foundation, 'core': lambda: run_core(args), 'probe': lambda: run_probe(args),
@@ -872,8 +905,10 @@ def main():
          'package-matrix': lambda: package_suite.run_matrix(args, record, linux_native, host_arch,
                                                             lambda path, prefix, image: import_results(path, prefix, image), hand_back_tree),
          'package-machine': lambda: package_suite.run_machine(args, record),
-         'soak': lambda: soak_linux.run_soak(args, record), 'soak-container': lambda: run_systemd_container(args, 'soak')}[suite]()
-        if suite in ('netsim', 'dns', 'container', 'systemd', 'cli', 'package-machine', 'soak') and args.out:
+         'soak': lambda: soak_linux.run_soak(args, record), 'soak-container': lambda: run_systemd_container(args, 'soak'),
+         'gui': lambda: gui_suite.run_gui(args, record, host_arch()), 'gui-desktop': lambda: gui_suite.run_desktop(args, record),
+         'gui-container': lambda: run_systemd_container(args, 'gui-desktop')}[suite]()
+        if suite in ('netsim', 'dns', 'container', 'systemd', 'cli', 'package-machine', 'soak', 'gui-desktop') and args.out:
             hand_back(Path(args.out).resolve())
     if args.report:
         report = Path(args.report)

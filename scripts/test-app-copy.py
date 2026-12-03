@@ -247,8 +247,8 @@ def list_in(path, name):
     return re.findall(r'"((?:[^"\\]|\\.)*)"', body[:end])
 
 
-XAML_ATTRIBUTE = re.compile(r'\b(Text|Content|Header|ToolTip|Title|AutomationProperties\.Name|AutomationProperties\.HelpText|ui:Ui\.Placeholder)'
-                            r'="([^"{][^"]*)"')
+XAML_ATTRIBUTE = re.compile(r'\b(Text|Content|Header|ToolTip|ToolTip\.Tip|Title|AutomationProperties\.Name|AutomationProperties\.HelpText|ui:Ui\.Placeholder|'
+                            r'PlaceholderText|ActionText)="([^"{][^"]*)"')
 CS_LITERAL = re.compile(r'\$?@?"((?:[^"\\\n]|\\.)*)"')
 
 
@@ -428,6 +428,8 @@ def scan_linux():
 
 
 WINDOWS_CODE = ['apps/windows/AsterLink.App', 'apps/windows/AsterLink.Shared/Client', 'apps/windows/AsterLink.Shared/Service/ServiceHealth.cs']
+# The Linux desktop app (handoff_linux.md 8, round 6): its views and every Chinese literal of its code, scanned like Windows.
+LINUX_CODE = ['apps/linux/AsterLink.Linux.App', 'apps/linux/AsterLink.Linux.Platform']
 
 
 def check_runtime_lists():
@@ -463,14 +465,14 @@ def main():
             relative = str(path.relative_to(ROOT))
             if relative not in DEBUG_ONLY_FILES:
                 scan_code(relative, FORBIDDEN_DESKTOP_EN)
-    for root in WINDOWS_CODE:
+    for root in WINDOWS_CODE + LINUX_CODE:
         base = ROOT / root
         files = [base] if base.is_file() else sorted(base.rglob('*'))
         for path in files:
             if '/bin/' in str(path) or '/obj/' in str(path):
                 continue
             relative = str(path.relative_to(ROOT))
-            if path.suffix == '.xaml':
+            if path.suffix in ('.xaml', '.axaml'):
                 scan_xaml(relative)
             elif path.suffix == '.cs':
                 scan_csharp(relative)

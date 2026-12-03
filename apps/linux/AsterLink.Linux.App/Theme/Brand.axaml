@@ -1,0 +1,14 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- The brand mark, drawn from the path data of frontend/brand/mark.svg (64 x 64: a rounded brand plate, a stroked shield
+         and a dot). scripts/test-brand-assets.py checks that the paths, the corner radius, the stroke width and the dot are
+         the source's own, so the in-app mark can never drift from the website and the app icons. Drawn by Controls/BrandMark. -->
+    <StreamGeometry x:Key="BrandShieldGeometry">M32 14a24 24 0 0 0 17 6a24 24 0 0 1 -17 30a24 24 0 0 1 -17 -30a24 24 0 0 0 17 -6</StreamGeometry>
+    <StreamGeometry x:Key="BrandStemGeometry">M32 32v5</StreamGeometry>
+    <EllipseGeometry x:Key="BrandDotGeometry" Center="32,30" RadiusX="2.8" RadiusY="2.8" />
+    <x:Double x:Key="BrandPlateRadius">15</x:Double>
+    <x:Double x:Key="BrandStrokeWidth">4.2</x:Double>
+    <!-- The accent of the framework's own controls (check boxes, selection) in both schemes: the brand-fill token
+         (brand-fill, the same value as BrandFillBrush in Light.axaml and Dark.axaml; checked by the brand guard). -->
+    <Color x:Key="BrandAccent">#0D7B61</Color>
+</ResourceDictionary>

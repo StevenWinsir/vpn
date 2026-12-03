@@ -124,6 +124,13 @@ def verify_file(entry, data):
         except (ET.ParseError, UnicodeDecodeError):
             ok = False
         check(ok, '%s is a vector drawable that uses only white' % path)
+    elif kind == 'svg':
+        try:
+            root = ET.fromstring(data.decode('utf-8'))
+            ok = root.tag == '{http://www.w3.org/2000/svg}svg' and root.get('viewBox') is not None
+        except (ET.ParseError, UnicodeDecodeError):
+            ok = False
+        check(ok, '%s is an SVG with a viewBox' % path)
     else:
         check(False, '%s has an unknown kind %r' % (path, kind))
 
@@ -332,6 +339,65 @@ def check_windows(tokens, svg):
     check('Center="%s,%s" RadiusX="%s" RadiusY="%s"' % (cx, cy, r, r) in brand, 'Windows BrandMark dot is the mark.svg circle')
 
 
+LINUX_HICOLOR = (16, 22, 24, 32, 48, 64, 128, 256, 512)
+
+
+def theme_brushes(body):
+    brushes = {}
+    for key, value in re.findall(r'<SolidColorBrush x:Key="(\w+)Brush" Color="#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})" />', body):
+        alpha = int(value[:2], 16) / 255 if len(value) == 8 else 1.0
+        brushes[key] = parse_colour('#' + value[-6:].lower())[:3] + (alpha,)
+    return brushes
+
+
+def check_linux(tokens, svg):
+    """The Linux desktop app (handoff_linux.md 8.2): the same roles and values as the Windows app, the mark from the SVG."""
+    theme = ROOT / 'apps/linux/AsterLink.Linux.App/Theme'
+    windows = ROOT / 'apps/windows/AsterLink.App/Theme'
+    wanted = {token: ios_role for token, (ios_role, _) in PALETTE.items()}
+    wanted.update(WINDOWS_EXTRA)
+    for scheme, name, twin in (('light', 'Light.axaml', 'Light.xaml'), ('dark', 'Dark.axaml', 'Dark.xaml')):
+        body = (theme / name).read_text(encoding='utf-8')
+        brushes = theme_brushes(body)
+        for token, role in wanted.items():
+            want = tokens[scheme].get(token) or tokens['light'].get(token)
+            key = role[0].upper() + role[1:]
+            check(same_colour(brushes.get(key), want), 'Linux %s %sBrush is --al-%s' % (name, key, token))
+        check(brushes == theme_brushes((windows / twin).read_text(encoding='utf-8')),
+              'Linux %s has exactly the brushes of the Windows %s (one look on both desktops)' % (name, twin))
+        check(not re.search(r'(?:2F6FEB|3B73E0|2559C4)', body, re.I), 'the retired blue is not in the Linux %s' % name)
+    app = ROOT / 'apps/linux/AsterLink.Linux.App'
+    for path in sorted(list(app.rglob('*.axaml')) + list(app.rglob('*.cs'))):
+        if path.name in ('Light.axaml', 'Dark.axaml', 'Brand.axaml') or '/bin/' in str(path) or '/obj/' in str(path):
+            continue
+        body = path.read_text(encoding='utf-8')
+        literal = re.search(r'"#[0-9A-Fa-f]{3,8}"|>#[0-9A-Fa-f]{3,8}<|Color\.(?:FromRgb|FromArgb|Parse)|Colors\.(?!Transparent)\w+|Brushes\.(?!Transparent\b)\w+', body)
+        check(literal is None, 'Linux %s draws with theme roles only%s' % (path.relative_to(app), ' (found %r)' % literal.group(0) if literal else ''))
+
+    brand = (theme / 'Brand.axaml').read_text(encoding='utf-8')
+    paths = re.findall(r'<path d="([^"]+)"', svg)
+    axaml_paths = re.findall(r'<StreamGeometry x:Key="Brand(?:Shield|Stem)Geometry">([^<]+)</StreamGeometry>', brand)
+    check(paths == axaml_paths, 'Linux BrandMark paths are the mark.svg paths')
+    rx = re.search(r'<rect[^>]*rx="([0-9.]+)"', svg).group(1)
+    width = re.search(r'stroke-width="([0-9.]+)"', svg).group(1)
+    cx, cy, r = re.search(r'<circle cx="([0-9.]+)" cy="([0-9.]+)" r="([0-9.]+)"', svg).groups()
+    check('<x:Double x:Key="BrandPlateRadius">%s</x:Double>' % rx in brand, 'Linux BrandMark corner radius is the mark.svg rx')
+    check('<x:Double x:Key="BrandStrokeWidth">%s</x:Double>' % width in brand, 'Linux BrandMark stroke width is the mark.svg stroke-width')
+    check('Center="%s,%s" RadiusX="%s" RadiusY="%s"' % (cx, cy, r, r) in brand, 'Linux BrandMark dot is the mark.svg circle')
+    accent = re.search(r'<Color x:Key="BrandAccent">(#[0-9A-Fa-f]{6})</Color>', brand)
+    check(accent is not None and same_colour(parse_colour(accent.group(1).lower()), tokens['light']['brand-fill']),
+          'Linux framework accent is --al-brand-fill')
+    literals = re.findall(r'#[0-9A-Fa-f]{6,8}', brand)
+    check(len(literals) == 1, 'Linux Brand.axaml has no colour but the accent')
+
+    # The app really uses its assets: window icon, tray pictures, packaged as Avalonia resources.
+    csproj = text('apps/linux/AsterLink.Linux.App/AsterLink.Linux.App.csproj')
+    check('<AvaloniaResource Include="Assets\\**" />' in csproj, 'the Linux project packs the Assets folder')
+    check('avares://AsterLink/Assets/AsterLink.png' in text('apps/linux/AsterLink.Linux.App/MainWindow.axaml'), 'the Linux main window uses the brand icon')
+    check('avares://AsterLink/Assets/tray-{state}.png' in text('apps/linux/AsterLink.Linux.App/TrayController.cs'),
+          'the Linux tray uses the brand tray pictures')
+
+
 def main():
     manifest = json.loads((ROOT / 'apps/brand-manifest.json').read_text())
     source = (ROOT / manifest['source']['path']).read_bytes()
@@ -359,7 +425,10 @@ def main():
         'apps/ios/AsterLink/Assets.xcassets/LaunchMark.imageset/launch-mark.png',
         'apps/android/app/src/main/res/drawable/ic_launcher_foreground.xml',
         'apps/android/app/src/main/res/drawable/ic_notification.xml',
-    } | {'apps/macos/Branding/MenuBar%sTemplate%s.png' % (s, r) for s in ('Idle', 'Active', 'Error') for r in ('', '@2x')}
+    } | {'apps/macos/Branding/MenuBar%sTemplate%s.png' % (s, r) for s in ('Idle', 'Active', 'Error') for r in ('', '@2x')} \
+      | {'apps/linux/packaging/icons/hicolor/%dx%d/apps/asterlink.png' % (n, n) for n in LINUX_HICOLOR} \
+      | {'apps/linux/packaging/icons/hicolor/scalable/apps/asterlink.svg', 'apps/linux/AsterLink.Linux.App/Assets/AsterLink.png'} \
+      | {'apps/linux/AsterLink.Linux.App/Assets/tray-%s.png' % s for s in ('idle', 'live', 'error')}
     check(expected <= set(paths), 'the manifest lists every expected asset (missing: %s)' % sorted(expected - set(paths)))
 
     # Each platform really uses its assets.
@@ -386,6 +455,7 @@ def main():
     check_palette(tokens)
     check_macos(tokens, source.decode('utf-8'))
     check_windows(tokens, source.decode('utf-8'))
+    check_linux(tokens, source.decode('utf-8'))
     check_contrast(tokens)
 
     print('\n%d check(s) failed' % len(failures) if failures else '\nall brand asset checks passed')

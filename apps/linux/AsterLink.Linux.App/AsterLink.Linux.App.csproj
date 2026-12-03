@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The Linux desktop app (handoff_linux.md 8, round 6): Avalonia, the four pages of the Windows app, the session logic of
+       apps/windows/AsterLink.Shared referenced as is (never copied), and the Linux platform parts. It is only a remote
+       control of asterlinkd: no token, no node detail, no metering here. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>AsterLink.Linux.App</RootNamespace>
+    <!-- The installed program is /usr/lib/asterlink/gui/AsterLink: the daemon admits a desktop caller only when it runs it. -->
+    <AssemblyName>AsterLink</AssemblyName>
+    <RuntimeIdentifiers>linux-x64;linux-arm64</RuntimeIdentifiers>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <ApplicationManifest />
+    <!-- Release shape (8.6): self-contained single file per architecture, never trimmed (reflection in the UI framework). -->
+    <SelfContained Condition="'$(RuntimeIdentifier)' != ''">true</SelfContained>
+    <PublishSingleFile Condition="'$(RuntimeIdentifier)' != ''">true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <PublishTrimmed>false</PublishTrimmed>
+    <PublishAot>false</PublishAot>
+    <!-- Dates and numbers are formatted with the invariant culture (Shared Formatting), so the ICU dependency is not needed:
+         checked by the Formatting tests under InvariantGlobalization before it was switched on (8.6). -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />
+    <!-- Design preview only (the preview option): renders every page without a display. -->
+    <PackageReference Include="Avalonia.Headless" Version="12.1.6" />
+    <ProjectReference Include="..\AsterLink.Linux.Platform\AsterLink.Linux.Platform.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AsterLink.Linux.Tests" />
+  </ItemGroup>
+
+</Project>

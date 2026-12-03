@@ -507,6 +507,22 @@ public class SessionControllerTests
     }
 
     [Fact]
+    public async Task Launch_never_signs_in_by_itself_when_the_front_end_declines()
+    {
+        // The Linux app declines while the same user already has a session through the command line (handoff_linux.md 8.4).
+        var harness = new Harness(rememberedEmail: "user@example.com");
+        harness.Credentials.Items[harness.Key("user@example.com")] = "saved";
+        harness.Script(Replies.Plan());
+        harness.Session.AutomaticSignInAllowed = () => false;
+        await harness.Session.LaunchAsync();
+
+        Assert.Equal(AppPhase.SignedOut, harness.Session.Phase);
+        Assert.Empty(harness.Transport.Commands(IpcCommands.Login));
+        Assert.Equal("user@example.com", harness.Session.Email);
+        Assert.Null(harness.Session.Warning);
+    }
+
+    [Fact]
     public async Task Launch_with_an_unreadable_vault_asks_for_the_password_instead()
     {
         var harness = new Harness(rememberedEmail: "user@example.com");
