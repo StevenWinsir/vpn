@@ -491,9 +491,9 @@ class Run(cli_suite.Run):
             labels_idle = [e['label'].replace('_', '') for e in tray_idle.get('entries', [])]
             labels_live = [e['label'].replace('_', '') for e in tray_live.get('entries', [])]
             self.record('L6-05.tray_menu', '显示窗口' in labels_idle and '连接' in labels_idle and '退出' in labels_idle and '断开' in labels_live
-                        and any('已连接' in l for l in labels_live) and '已连接' in (tray_live.get('tooltip') or ''),
-                        'the app registered a status notifier item with the panel; menu before connecting %s, while connected %s, tool tip %r' % (
-                            labels_idle, labels_live, tray_live.get('tooltip')))
+                        and any('已连接' in l for l in labels_live) and '已连接' in (tray_live.get('tooltip') or '').strip() + (tray_live.get('title') or ''),
+                        'the app registered a status notifier item with the panel; menu before connecting %s, while connected %s; the text a panel '
+                        'shows on hover: title %r, tool tip %r' % (labels_idle, labels_live, tray_live.get('title'), (tray_live.get('tooltip') or '').strip()))
             s.call('press', id='Disconnect')
             idle = s.wait('Connect', 90)
             _, settled = self.wait_state(lambda st: st.get('state') == 'ready', 90)
