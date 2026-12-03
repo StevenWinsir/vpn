@@ -111,10 +111,10 @@ def _first_choices(kind):
 # packages (and what they need) are downloaded into the package manager's own cache while the image is built, NOT installed;
 # at install time the package manager still resolves the recommendations itself and only takes the files from its cache
 # (dnf: cache only; apt: the archive cache, kept by removing the Docker image's clean-up hook). Then every font that can draw
-# Chinese is taken off the control desktop (Fedora's base has Droid Sans Fallback), so "before" really has no CJK font.
-_NO_CJK_FONT = ('fc-list :lang=zh-cn file | cut -d: -f1 | sort -u > /tmp/cjk-fonts '
+# Chinese (any that has U+4E2D) is taken off the control desktop (Fedora's base has Droid Sans Fallback), so "before" really has no CJK font.
+_NO_CJK_FONT = ('fc-list :charset=4e2d file | cut -d: -f1 | sort -u > /tmp/cjk-fonts '
                 '&& { [ ! -s /tmp/cjk-fonts ] || cat /tmp/cjk-fonts | @OWNER@ | sort -u | xargs -r @REMOVE@; } '
-                '&& rm -f /tmp/cjk-fonts && { fc-cache -f >/dev/null 2>&1 || true; } && test -z "$(fc-list :lang=zh-cn)"')
+                '&& rm -f /tmp/cjk-fonts && { fc-cache -f >/dev/null 2>&1 || true; } && test -z "$(fc-list :charset=4e2d)"')
 DESKTOP_SETUP = {
     'deb': 'RUN apt-get install -y -qq --no-install-recommends xvfb xauth x11-xserver-utils dbus-x11 at-spi2-core python3-gi gir1.2-atspi-2.0 '
            'python3-xlib xdotool imagemagick desktop-file-utils gtk-update-icon-cache locales fontconfig libx11-6 libice6 libsm6 libfontconfig1 '
@@ -124,7 +124,7 @@ DESKTOP_SETUP = {
                _NO_CJK_FONT.replace('@OWNER@', 'xargs -r dpkg -S | cut -d: -f1 | tr , "\\n" | tr -d " "')
                .replace('@REMOVE@', 'dpkg --remove --force-depends >/dev/null')),
     'dnf': 'RUN dnf -y -q install --setopt=install_weak_deps=False xorg-x11-server-Xvfb xrdb dbus-daemon at-spi2-core python3-gobject python3-xlib '
-           'xdotool ImageMagick desktop-file-utils gtk-update-icon-cache glibc-langpack-zh libX11 libICE libSM fontconfig >/dev/null '
+           'xdotool ImageMagick desktop-file-utils gtk-update-icon-cache glibc-langpack-zh gsettings-desktop-schemas libX11 libICE libSM fontconfig >/dev/null '
            '&& echo keepcache=True >> /etc/dnf/dnf.conf && dnf -y -q install --downloadonly --setopt=install_weak_deps=False %s >/dev/null '
            '&& %s' % (' '.join(_first_choices('rpm')),
                       _NO_CJK_FONT.replace('@OWNER@', "xargs -r rpm -qf --qf '%{NAME}\\n'").replace('@REMOVE@', 'rpm -e --nodeps')),
@@ -805,11 +805,11 @@ class Run(ds.Run):
             svg = Path(ICONS[-1])
             svg_ok = svg.exists() and b'<svg' in svg.read_bytes()[:400]
             cache = Path('/usr/share/icons/hicolor/icon-theme.cache')
-            cache_fresh = cache.exists() and cache.stat().st_mtime >= began - 1
+            cache_fresh = cache.exists() and cache.stat().st_mtime >= began - 1 and b'asterlink' in cache.read_bytes()
             self.record(prefix + '.icons', not wrong and svg_ok and cache_fresh,
                         'hicolor %s px PNGs each of their size%s, scalable SVG %s; the icon cache rebuilt by the install (%s)' % (
                             ', '.join(str(n) for n in ICON_SIZES), '' if not wrong else ' EXCEPT %s (%s)' % (wrong, [sizes[n] for n in wrong]),
-                            'present' if svg_ok else 'MISSING', 'fresh' if cache_fresh else 'not rebuilt'))
+                            'present' if svg_ok else 'MISSING', 'fresh and names the app' if cache_fresh else 'not rebuilt or without the app'))
 
             # 4. Started from the menu entry with a desktop panel; the tray; closing keeps it running; one window per user.
             s = gui_suite.Session(self, user, 'menu', tray=True, script=self.SESSION, log=str(self.desktop_out / 'gui-menu.log'),
@@ -887,24 +887,33 @@ class Run(ds.Run):
                             glyphs.get('characters', 0), glyphs.get('cjk', 0), strings, glyphs.get('missing_count', -1),
                             ' (%s)' % glyphs.get('missing')[:6] if glyphs.get('missing') else '', glyphs.get('families'), after.get('scaling'))
                         if glyphs else 'no report: %s' % after)
-            subprocess.run(['xrdb', '-merge'], input='Xft.dpi: 144\n', text=True, capture_output=True, env=dict(os.environ, DISPLAY=DESKTOP_DISPLAY))
+            # -nocpp: without it xrdb runs the C preprocessor, which a desktop does not necessarily have (these images do not).
+            display = dict(os.environ, DISPLAY=DESKTOP_DISPLAY)
+            merged = subprocess.run(['xrdb', '-nocpp', '-merge'], input='Xft.dpi: 144\n', text=True, capture_output=True, env=display)
+            query = subprocess.run(['xrdb', '-query'], text=True, capture_output=True, env=display).stdout
+            dpi = re.search(r'^Xft\.dpi:\s*(\S+)', query, re.M)
             shot = self.out / 'shots' / 'desktop-zh-CN-150pct.png'
             scaled = self.self_test(user, GUI, self.desktop_out / 'scale-150.json', 'zh_CN.UTF-8', shot=shot)
-            subprocess.run(['xrdb', '-remove'], capture_output=True, env=dict(os.environ, DISPLAY=DESKTOP_DISPLAY))
-            self.record('L7-03.scale_150', scaled.get('scaling') == 1.5 and scaled.get('rendered') is True and shot.exists() and shot.stat().st_size > 20000,
-                        'Xft.dpi 144 in the display\'s resources (what GNOME and KDE write for 150 %%): the window rendered %s at %sx%s logical pixels with '
-                        'render scale %s; screenshot %s (%d bytes)' % (scaled.get('rendered'), scaled.get('width'), scaled.get('height'),
-                                                                        scaled.get('scaling'), shot.name, shot.stat().st_size if shot.exists() else 0))
+            subprocess.run(['xrdb', '-nocpp', '-remove'], capture_output=True, env=display)
+            self.record('L7-03.scale_150', merged.returncode == 0 and dpi and dpi.group(1) == '144' and scaled.get('scaling') == 1.5
+                        and scaled.get('rendered') is True and shot.exists() and shot.stat().st_size > 20000,
+                        'Xft.dpi 144 in the display\'s resources (what GNOME and KDE write for 150 %%; xrdb exit %d, the display says %s): the window '
+                        'rendered %s at %sx%s logical pixels with render scale %s; screenshot %s (%d bytes)' % (
+                            merged.returncode, dpi.group(1) if dpi else 'nothing (%s)' % merged.stderr.strip()[-200:], scaled.get('rendered'),
+                            scaled.get('width'), scaled.get('height'), scaled.get('scaling'), shot.name, shot.stat().st_size if shot.exists() else 0))
 
             # 8. Removal: the menu entry, the icons and the program leave with the package; the caches forget them.
             done = self.pm.remove()
             if self.pm.kind == 'deb':
                 done = self.pm.purge()
             gone = [p for p in [str(GUI), str(DESKTOP_FILE)] + ICONS + ['/usr/lib/asterlink'] if Path(p).exists()]
-            cache_fresh = cache.exists() and cache.stat().st_mtime >= time.time() - 120
-            self.record(prefix + '.desktop_removed', done.returncode == 0 and not gone and cache_fresh,
-                        '%s: program, menu entry and icons left %s; the icon cache rebuilt by the removal: %s' % (
-                            ' '.join(done.args[:3]), gone or 'none', cache_fresh))
+            # What matters is that the icon cache no longer names the app (a stale cache would point the menu at missing files).
+            cached = cache.read_bytes() if cache.exists() else b''
+            forgotten = b'asterlink' not in cached
+            age = '%.0f s old' % (time.time() - cache.stat().st_mtime) if cache.exists() else 'absent'
+            self.record(prefix + '.desktop_removed', done.returncode == 0 and not gone and forgotten,
+                        '%s: program, menu entry and icons left %s; the icon cache (%s) %s the app' % (
+                            ' '.join(done.args[:3]), gone or 'none', age, 'no longer names' if forgotten else 'STILL NAMES'))
         finally:
             for pid_dir in Path('/proc').iterdir():
                 try:
