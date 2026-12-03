@@ -749,3 +749,38 @@
 - **下一轮注意事项**：
   - 第 6 轮 GUI 不改本轮的包；第 7 轮把 GUI 文件、desktop 文件、图标和弱依赖加进 `nfpm.yaml`（`package_suite.OWNED` 与 foundation 的 `packaging.description` 同步），并重测 L5-03（届时“不装推荐依赖”时仍不得拉入 X11 或字体）。
   - 发布审计的 linux 基线目前只接受 asterlinkd 内的包路径；GUI 加入后按 D16 评估是否需要新条目。
+
+### 第 6 轮记录（2026-12-02）
+
+- **分支和 PR**：`worktree-linux-round6-gui`（worktree `.claude/worktrees/linux-round6`，基于 main `9a5a780`），PR #129。证据取自 PR 头 `e9b1e70` 的 Linux 运行 47012214403（30 个 Linux 任务全部为绿；PR 全部 43 项检查通过）的产物 linux-gui（`gui-results.json`、`gui-desktop-results.json`、68 张预览图与 `texts.json`、真实窗口截图 `gui-desktop/run/shots/`、两次桌面会话日志）。
+- **上一轮遗留**：第 5 轮约 5 小时的浸泡已在 main（`9a5a780`）手动触发，运行 46826238046 的 `soak` 任务通过：300 个样本、5.00 小时，每个样本都已连接，同一守护进程（systemd 重启 0 次）；下行中位数 3355.4 Mbit/s（最低 3050.4）；账本从不回退、最长 1 个样本不动，断开后命令行 +314,729,529 上 / +1,258,422,700 下与后端账本完全相同，计 1,573,152,229,000 单位 =（上+下）×1000；局域网解析器 0 次查询、没有绕过节点的请求、SSH 类会话保持（17,993 行）、断开后网络等于连接前；守护进程内存中位数 42,100 → 42,600 KiB（+1 %），打开文件 14–15。**L5-04 的 CI 浸泡 PASS**；真机 24 小时仍为 BLOCKED（无实机），补测 R-07。
+- **做了什么**：
+  - `apps/linux/AsterLink.Linux.App`（Avalonia 12.1.6，程序集名 `AsterLink`）：登录、连接、线路、账户四个页面按 Windows 设计移植，直接引用 `AsterLink.Shared`；后台服务卡片（未安装、未运行并可复制启动命令、无权限、另一位用户、版本已更新、暂时不可用）；托盘（菜单：状态、显示窗口、连接或断开、退出；空闲、在线、出错三种图标）、有托盘时关窗驻留并只通知一次、无托盘时关窗即退出且连接中先确认；深浅色跟随系统（portal color-scheme），账户页可固定；设计预览 `--preview`（31 个场景 × 浅深色 + 3 张 200 %，共 68 张，并写出全部可见与可读文字）；真实窗口自检 `--self-test`。
+  - `apps/linux/AsterLink.Linux.Platform`：控制套接字传输（daemon_hello 握手，被拒原因映射为可操作的状态）；Secret Service（加密会话，没有时禁用“记住密码”并说明原因，不降级为明文）；XDG 偏好路径（0700，只有邮箱、主题、是否已提示）；托盘宿主检测；桌面通知；构建时嵌入的参数文件；系统描述（`/etc/os-release`）。
+  - Shared 的两处向后兼容扩展：会话文案可由平台传入；前端可否决启动时的自动登录（本机已有命令行会话时）。Windows 行为不变，新增 1 个测试（共 342 个）。
+  - 品牌管线 `--only=linux` 生成 hicolor 16–512 PNG 与 scalable SVG、窗口图标、托盘三态图；`test-brand-assets.py` 校验 Linux 主题色与 Windows、令牌一致且 axaml/cs 中没有其他颜色字面量；`test-app-copy.py` 扫描 Linux 代码与 `.axaml`。
+  - 测试与 CI：`AsterLink.Linux.Tests`（42 个：传输层与假守护进程、DH/HKDF/填充与退化密钥、KeyringGate、XDG 路径与权限、视图模型、明文扫描、不变全球化下的格式）；`scripts/linux/gui_suite.py` 与 `gui_session.py`；`linux.yml` 新增 `gui` 任务；foundation 新增 `lock.desktop`（Avalonia 与 Tmds.DBus.Protocol 版本等于锁文件，三个 `packages.lock.json` 存在）；`toolchain.lock.json` 更新 dotnet、avalonia 的验证说明并登记 `tmds_dbus_protocol` 0.94.1。
+  - 文档：`docs/linux-ui.md`；并排对照图 `docs/images/linux-ui-compare-light.png`、`linux-ui-compare-dark.png`（左起 macOS、Windows、Linux：登录、连接（已连接）、线路、账户）。
+- **验收**（CI 替代测试；真机项一律 BLOCKED（无实机））：
+  - L6-01 PASS：Ubuntu 24.04 上锁定模式还原、Release 构建（警告即错误）0 警告；`AsterLink.Linux.Tests` 42/42；Shared 及其测试在 Linux 上 342/342。
+  - L6-02 PASS：68/68 张预览（headless Skia，Ubuntu 24.04），200 % 为两倍像素、最小尺寸为 820×560；每个页面与状态的关键文字齐全；1,542 条用户可见或可读的文字 0 个违禁词；单行文字 0 处截断（只有故意加长的测试线路名允许省略号）。与 Windows、macOS 并排比对：布局、文案、状态颜色一致，图存入 `docs/images`。
+  - L6-03 PASS：真实窗口在 Xvfb 上、会话总线没有 Secret Service 且无法按需启动时，“记住密码”不可用并显示“未检测到系统密钥环（如 GNOME 密钥环、KWallet），无法记住密码”；有 gnome-keyring（secrets 组件）时检测到密钥环、不显示原因；应用自己的加密会话（dh-ietf1024-sha256-aes128-cbc-pkcs7）向 gnome-keyring 保存、`secret-tool` 读回、替换不产生第二个条目、删除后读不到；两次桌面会话期间 112 次采样所有进程的参数和环境、结束后扫描 alice 的主目录、`/tmp`、`/run/user/1001`、`/dev/shm`、`/var/tmp`：密码 0 处，307 个令牌形状的字符串与服务器签发的令牌 0 个相同；应用在磁盘上只有 `~/.config/asterlink/settings.json`。
+  - L6-04 PASS：品牌资产守卫与文案守卫覆盖 Linux（含 `.axaml`），全部通过。
+  - L6-05 PASS（Xvfb，CI 的 systemd 容器，真实后端世界与测试节点）：已安装的 `/usr/lib/asterlink/gui/AsterLink` 以 `asterlink` 组成员 alice 运行，只经 AT-SPI 操作（与读屏软件看到的一致）。后台服务就绪 → 登录（密码框不接受 AT-SPI 写入，改由键盘输入；守护进程显示随 GUI 持有的会话）→ 在线路页选中 JP-Direct-01（0.5×）→ 连接（网站看到 203.0.113.80，即经测试节点出网）→ 12 MiB 下行 + 3 MiB 上行，窗口显示“本次已用 15.00 MB · 按倍率计 7.50 MB”→ 断开，命令行计数与后端账本完全相同，计费 =（上+下）×500。托盘替身下：菜单连接前为“未连接、显示窗口、连接、退出”，连接中为“已连接 · JP-Direct-01、显示窗口、断开、退出”；关窗后窗口隐藏、程序与会话保持，收到一次“AsterLink 已在后台运行”通知，再关一次不重复；托盘“显示窗口”恢复窗口；托盘“退出”后程序结束、会话随之结束（守护进程显示未登录）。无托盘时：连接中关窗先确认，“取消”不影响连接，“退出”断开并退出，会话结束、没有残留隧道接口。守护进程日志显示窗口以桌面应用身份被接纳 4 次。真实 GNOME / KDE（Wayland）托盘与窗口 BLOCKED（无实机），补测 R-08；中文输入法与 HiDPI 显示器 BLOCKED（无实机），补测 R-09（均为第 7 轮验收）。
+- **偏离计划的地方**（正文已改的在括号里注明）：
+  - 启用了不变全球化（8.6 的待定项）：日期与数字一律按不变区域格式化，相关测试在该模式下通过后才打开，发布包不依赖 libicu。
+  - 单实例与附着命令行会话属于第 7 轮（8.4）。本轮只做到：同一用户已有命令行会话时，登录页提示“在这里登录会替换命令行的登录”，并且启动时不自动登录；另一位用户的会话显示说明页。
+  - 预览场景为 31 个（对照 macOS 的 28 个，加了 Linux 特有的后台服务卡片、无密钥环、无托盘与托盘菜单）。
+  - L6-05 的“托盘宿主”是 CI 里的替身（StatusNotifierWatcher 与通知服务），它检查应用注册的菜单和发出的通知，不代表真实面板的显示效果。
+- **CI 发现并已修复的问题**（都在测试侧）：
+  - runner 装了 gnome-keyring 后，普通会话总线会按需启动它，“没有密钥环”的窗口其实找得到密钥环；改为在一条不提供按需启动的私有会话总线上运行该次窗口。
+  - 会话总线的启动提示写进了测试会话的标准输出，使后续应答错位一条；测试端改为跳过非应答行。
+  - 界面框架把托盘的悬停文字放在条目的 Title 而不是 ToolTip；检查改为两者都读。
+- **已知限制与建议**：
+  - 读写密钥环的调用是同步的（与 Windows 相同），桌面弹出解锁对话框时窗口会等待。
+  - 界面框架自带的滚动条部件有英文的无障碍名称（如 “Line up”），读屏软件会读出；属于框架自身，预览的文字检查已排除滚动条。是否在后续轮次用样式覆盖为中文，待定。
+  - KWallet、KeePassXC 的 Secret Service 兼容性只在真机上能验证，建议并入 R-08。
+- **下一轮注意事项**：
+  - 第 7 轮：GUI 进入 deb/rpm（自包含单文件，`/usr/lib/asterlink/gui/AsterLink`）、desktop 文件与 hicolor 图标（`apps/linux/packaging/icons/` 已由品牌管线生成）、Noto CJK 弱依赖；`package_suite.OWNED` 与 foundation 的 `packaging.description` 同步，并重测 L5-03。
+  - `gui_session.py` 的 AT-SPI 驱动与托盘替身可直接用于 L7-01、L7-02（从 desktop 文件启动、去掉托盘宿主后的退化）和 L7-04（结束 GUI 进程后会话结束）。
+  - 单实例锁放在 `$XDG_RUNTIME_DIR`；附着同一 uid 的常驻会话时，退出 GUI 不得结束该会话（当前实现启动时不自动登录，正好留出这一步）。
