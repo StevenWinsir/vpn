@@ -124,7 +124,7 @@ DESKTOP_SETUP = {
                _NO_CJK_FONT.replace('@OWNER@', 'xargs -r dpkg -S | cut -d: -f1 | tr , "\\n" | tr -d " "')
                .replace('@REMOVE@', 'dpkg --remove --force-depends >/dev/null')),
     'dnf': 'RUN dnf -y -q install --setopt=install_weak_deps=False xorg-x11-server-Xvfb xrdb dbus-daemon at-spi2-core python3-gobject python3-xlib '
-           'xdotool ImageMagick desktop-file-utils gtk-update-icon-cache glibc-langpack-zh gsettings-desktop-schemas libX11 libICE libSM fontconfig >/dev/null '
+           'gobject-introspection xdotool ImageMagick desktop-file-utils gtk-update-icon-cache glibc-langpack-zh gsettings-desktop-schemas libX11 libICE libSM fontconfig >/dev/null '
            '&& echo keepcache=True >> /etc/dnf/dnf.conf && dnf -y -q install --downloadonly --setopt=install_weak_deps=False %s >/dev/null '
            '&& %s' % (' '.join(_first_choices('rpm')),
                       _NO_CJK_FONT.replace('@OWNER@', "xargs -r rpm -qf --qf '%{NAME}\\n'").replace('@REMOVE@', 'rpm -e --nodeps')),
@@ -712,6 +712,18 @@ class Run(ds.Run):
             return None
         return int.from_bytes(data[16:20], 'big'), int.from_bytes(data[20:24], 'big')
 
+    def set_resources(self, text):
+        """Replaces the display's resource database with text and returns the Xft.dpi it then holds (or what went wrong)."""
+        program = ('import sys\nfrom Xlib import X, Xatom, display\nd = display.Display(sys.argv[1])\nroot = d.screen().root\n'
+                   'atom = d.intern_atom("RESOURCE_MANAGER")\nif sys.argv[2]:\n    root.change_property(atom, Xatom.STRING, 8, sys.argv[2].encode())\n'
+                   'else:\n    root.delete_property(atom)\nd.sync()\nvalue = root.get_full_property(atom, X.AnyPropertyType)\n'
+                   'print(value.value.decode() if value else "")\n')
+        done = subprocess.run(['python3', '-c', program, DESKTOP_DISPLAY, text], capture_output=True, text=True, timeout=30)
+        if done.returncode != 0:
+            return 'nothing (%s)' % done.stderr.strip()[-300:]
+        found = re.search(r'^Xft\.dpi:\s*(\S+)', done.stdout, re.M)
+        return found.group(1) if found else ('nothing' if not text else 'nothing (%r)' % done.stdout[:200])
+
     def weak_satisfied(self):
         installed = self.pm.packages()
         missing = []
@@ -887,19 +899,17 @@ class Run(ds.Run):
                             glyphs.get('characters', 0), glyphs.get('cjk', 0), strings, glyphs.get('missing_count', -1),
                             ' (%s)' % glyphs.get('missing')[:6] if glyphs.get('missing') else '', glyphs.get('families'), after.get('scaling'))
                         if glyphs else 'no report: %s' % after)
-            # -nocpp: without it xrdb runs the C preprocessor, which a desktop does not necessarily have (these images do not).
-            display = dict(os.environ, DISPLAY=DESKTOP_DISPLAY)
-            merged = subprocess.run(['xrdb', '-nocpp', '-merge'], input='Xft.dpi: 144\n', text=True, capture_output=True, env=display)
-            query = subprocess.run(['xrdb', '-query'], text=True, capture_output=True, env=display).stdout
-            dpi = re.search(r'^Xft\.dpi:\s*(\S+)', query, re.M)
+            # The display's resource database (the root window's RESOURCE_MANAGER property, what xrdb and the desktops' settings
+            # daemons write) gets Xft.dpi 144 and is read back; written with python-xlib because xrdb -merge left nothing there.
+            dpi = self.set_resources('Xft.dpi:\t144\n')
             shot = self.out / 'shots' / 'desktop-zh-CN-150pct.png'
             scaled = self.self_test(user, GUI, self.desktop_out / 'scale-150.json', 'zh_CN.UTF-8', shot=shot)
-            subprocess.run(['xrdb', '-nocpp', '-remove'], capture_output=True, env=display)
-            self.record('L7-03.scale_150', merged.returncode == 0 and dpi and dpi.group(1) == '144' and scaled.get('scaling') == 1.5
+            self.set_resources('')
+            self.record('L7-03.scale_150', dpi == '144' and scaled.get('scaling') == 1.5
                         and scaled.get('rendered') is True and shot.exists() and shot.stat().st_size > 20000,
-                        'Xft.dpi 144 in the display\'s resources (what GNOME and KDE write for 150 %%; xrdb exit %d, the display says %s): the window '
+                        'Xft.dpi 144 in the display\'s resources (what GNOME and KDE write for 150 %%; the display says %s): the window '
                         'rendered %s at %sx%s logical pixels with render scale %s; screenshot %s (%d bytes)' % (
-                            merged.returncode, dpi.group(1) if dpi else 'nothing (%s)' % merged.stderr.strip()[-200:], scaled.get('rendered'),
+                            dpi, scaled.get('rendered'),
                             scaled.get('width'), scaled.get('height'), scaled.get('scaling'), shot.name, shot.stat().st_size if shot.exists() else 0))
 
             # 8. Removal: the menu entry, the icons and the program leave with the package; the caches forget them.
