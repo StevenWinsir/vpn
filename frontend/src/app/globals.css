@@ -2416,7 +2416,7 @@ a:focus-visible {
   }
 }
 @media (max-width: 480px) {
-  /* Four names in one row on a phone: the names stay, the icons step aside. */
+  /* Five names in one row on a phone: the names stay, the icons step aside. */
   nav.guide-seg a {
     padding-inline: 4px;
     font-size: 13px;
@@ -2426,10 +2426,10 @@ a:focus-visible {
   }
 }
 
-/* The guide's device switch: four links that look like one segmented control (handoff_seo.md 6.1). */
+/* The guide's device switch: five links that look like one segmented control (handoff_seo.md 6.1). */
 .guide-seg {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
   border-radius: 10px;
@@ -2608,4 +2608,12 @@ a:focus-visible {
 }
 .al-toasts .al-toast .mantine-Notification-description {
   color: var(--al-text-2);
+}
+
+/* A command inside a guide step (the Linux guide, handoff_linux.md 9.4): it wraps anywhere on a
+   phone instead of widening the page. */
+.guide-code {
+  font-size: 0.9em;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

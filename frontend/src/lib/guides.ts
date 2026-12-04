@@ -1,10 +1,12 @@
 // The content of the "使用教程" page (handoff_guide.md 4 and 5): plain data, no React, so node --test
 // can check it. The button names in quotes are the clients' own words (the check table is in
 // handoff_guide.md 15). Desktop texts never use the words the clients hide (VPN, engine, protocol …,
-// handoff_guide.md D10); the mobile texts may, because the system dialogs say VPN themselves.
+// handoff_guide.md D10); the mobile texts may, because the system dialogs say VPN themselves. The
+// Linux guide (handoff_linux.md 9.4) has a desktop and a server half; servers are run from a
+// terminal, so it shows commands (`…`) and may name DNS and ports, as the command line does.
 
-export type PlatformId = 'windows' | 'macos' | 'android' | 'ios';
-export const platformIds: PlatformId[] = ['windows', 'macos', 'android', 'ios'];
+export type PlatformId = 'windows' | 'macos' | 'android' | 'ios' | 'linux';
+export const platformIds: PlatformId[] = ['windows', 'macos', 'android', 'ios', 'linux'];
 
 /** Each platform's own guide address (handoff_seo.md D5); /guide is the overview. */
 export const guidePath = (id: PlatformId) => `/guide/${id}` as const;
@@ -34,8 +36,9 @@ export type Highlight = {
 export type Step = {
   title: string;
   /**
-   * Plain text. "**x**" is emphasis, "[x](/path)" a link to a site path in guideLinkPaths. A
-   * circled number (①②③) names the highlight with that number on the step's picture.
+   * Plain text. "**x**" is emphasis, "[x](/path)" a link to a site path in guideLinkPaths, "`x`" a
+   * command typed in a terminal. A circled number (①②③) names the highlight with that number on
+   * the step's picture.
    */
   body: string;
   /** Key into the picture manifest (guide-images.ts); steps without a picture are text only. */
@@ -58,11 +61,11 @@ export type Faq = { q: string; a: string };
 export type Platform = {
   id: PlatformId;
   name: string;
-  icon: 'windows' | 'apple' | 'android' | 'phone';
+  icon: 'windows' | 'apple' | 'android' | 'phone' | 'linux';
   /** One line: the system and chip the client needs. */
   device: string;
   /** Which card of the download page answers for this platform (handoff_download.md 6.4). */
-  downloadKey: 'windows' | 'macos' | 'android' | 'ios';
+  downloadKey: 'windows' | 'macos' | 'android' | 'ios' | 'linux';
   sections: Section[];
   faq: Faq[];
 };
@@ -935,7 +938,340 @@ const ios: Platform = {
   ],
 };
 
-export const platforms: Record<PlatformId, Platform> = { windows, macos, android, ios };
+// Linux (handoff_linux.md 9.4): one guide with a desktop half and a server half. The pictures are
+// the desktop app's own preview scenes (Linux CI, gui suite); the server steps are commands, each
+// checked against the command line's help and messages (docs/linux-cli.md).
+const linux: Platform = {
+  id: 'linux',
+  name: 'Linux',
+  icon: 'linux',
+  device:
+    '使用 systemd 的 64 位 Linux（x64 或 ARM64）：Ubuntu 22.04、Debian 12、Rocky / AlmaLinux 8、Fedora 及以上；桌面和服务器都可以用',
+  downloadKey: 'linux',
+  sections: [
+    {
+      id: 'device',
+      title: '适用系统',
+      steps: [
+        {
+          title: '确认系统满足要求',
+          body: '需要使用 systemd 的 64 位 Linux（x64 或 ARM64）：systemd 239 及以上、Linux 4.18 及以上，并有虚拟网卡设备 /dev/net/tun。安装包覆盖 Ubuntu 22.04 / 24.04、Debian 12 / 13、Rocky Linux 与 AlmaLinux 8 / 9、Fedora 和 openSUSE Leap；其他使用 systemd 的发行版可以用压缩包安装。查看方法：在终端运行 `cat /etc/os-release` 和 `uname -m`。',
+        },
+        {
+          title: '桌面和服务器',
+          body: '桌面需要 X11，或带 XWayland 的 Wayland 桌面（GNOME、KDE Plasma、Xfce 等）；服务器只用命令行，不需要图形界面。不支持 32 位系统、WSL、容器内运行、没有 systemd 的系统（如 Alpine）和 CentOS 7。',
+        },
+      ],
+    },
+    {
+      id: 'download',
+      title: '第一步 下载安装',
+      steps: [
+        {
+          title: '选择安装包',
+          body: 'Ubuntu、Debian 选 deb 包；Rocky、AlmaLinux、Fedora、openSUSE 选 rpm 包；其他发行版选压缩包。大多数电脑和云服务器选 x64，ARM 机器选 ARM64。下载页列出安装包时可直接下载；没有列出时，请联系客服获取。',
+          download: true,
+        },
+        {
+          title: '桌面：安装',
+          body: '在下载目录打开终端，运行 `sudo apt install ./文件名.deb` 或 `sudo dnf install ./文件名.rpm`（openSUSE 用 `sudo zypper install ./文件名.rpm`）。安装时会一并装上界面需要的图形库和中文字体，并启动后台服务。装好后从应用菜单打开 AsterLink。',
+        },
+        {
+          title: '服务器：用命令下载',
+          body: '服务器上没有浏览器时，在电脑上打开[下载页](/download)，复制 Linux 卡片里“服务器上用命令下载安装”的命令，到服务器的终端逐行运行：先下载，再核对 SHA-256（显示“成功”或“OK”才继续），最后安装。命令里的地址始终指向当前版本。',
+        },
+        {
+          title: '服务器：不装桌面组件',
+          body: '复制的命令已经去掉推荐的图形库和字体：deb 是 `sudo apt install --no-install-recommends ./文件名.deb`，rpm 是 `sudo dnf install --setopt=install_weak_deps=False ./文件名.rpm`（openSUSE 用 `sudo zypper install --no-recommends ./文件名.rpm`），只装 AsterLink 本身。',
+        },
+        {
+          title: '压缩包安装',
+          body: '解压后运行文件夹里的 `sudo ./install.sh`。脚本会先检查 systemd、系统版本和虚拟网卡设备，不满足时说明原因并退出，不改动系统；再次运行就是升级。',
+        },
+        {
+          title: '确认后台服务在运行',
+          body: '运行 `systemctl status asterlinkd`，看到 active (running) 即可。桌面的登录页如果出现“后台服务未运行”①，点“复制命令”②，在终端运行复制的命令，再点“重新检测”③。',
+          shot: 'linux/login-service-start',
+          highlights: [
+            { n: 1, rect: [58.2, 18.6, 30.0, 6.0] },
+            { n: 2, rect: [58.2, 25.2, 8.8, 6.2] },
+            { n: 3, rect: [67.4, 25.2, 10.8, 6.2] },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'authorize',
+      title: '第二步 使用权限',
+      steps: [
+        {
+          title: '桌面会话里直接使用',
+          body: '在本机桌面登录的用户，从应用菜单打开 AsterLink 就能使用，不需要输入管理员密码。root 用户始终可以使用。',
+        },
+        {
+          title: '通过 SSH 使用要先加入用户组',
+          body: '非 root 用户通过 SSH 使用命令行时，需要加入 asterlink 用户组：运行 `sudo usermod -aG asterlink 用户名`，然后退出并重新登录 SSH 才生效。',
+        },
+        {
+          title: '看到“当前用户无权使用 AsterLink”',
+          body: '说明当前用户既不在本机的桌面会话里，也不在 asterlink 用户组中①。按上一步加入用户组，重新登录系统后点“重新检测”②。',
+          shot: 'linux/login-permission',
+          highlights: [
+            { n: 1, rect: [58.2, 11.2, 30.4, 10.0] },
+            { n: 2, rect: [58.2, 22.4, 11.0, 6.0] },
+          ],
+        },
+      ],
+      note: {
+        kind: 'tip',
+        text: '同一时间只有一个登录，属于登录的那位用户；本机的其他用户会看到“本机的另一位用户正在使用 AsterLink”。',
+      },
+    },
+    {
+      id: 'login',
+      title: '第三步 登录',
+      steps: [
+        {
+          title: '桌面：输入邮箱和密码',
+          body: '从应用菜单打开 AsterLink，在邮箱框①和密码框②里填写网站注册时的邮箱和密码，点“登录”③。',
+          shot: 'linux/login',
+          highlights: [
+            { n: 1, rect: [51.6, 36.8, 38.4, 6.6] },
+            { n: 2, rect: [51.6, 48.4, 38.4, 6.6] },
+            { n: 3, rect: [51.6, 64.2, 38.4, 6.8] },
+          ],
+        },
+        {
+          title: '桌面：记住密码',
+          body: '勾选“记住密码”，下次打开会自动登录；密码只保存在系统密钥环（GNOME 密钥环、KWallet 等）里。没有密钥环时这一项不能勾选，密码也不会写进任何文件。',
+        },
+        {
+          title: '服务器：命令行登录',
+          body: '运行 `asterlink login`，按提示输入邮箱和密码（输入密码时不显示）。在脚本里可以用 `asterlink login --email 邮箱 --password-stdin` 从标准输入读取密码；命令里不能直接写密码。',
+        },
+      ],
+      note: {
+        kind: 'warn',
+        text: '在窗口里点“退出登录”或运行 asterlink logout，会结束登录并清除这台电脑上记住的密码或账号。',
+      },
+    },
+    {
+      id: 'lines',
+      title: '第四步 选择线路',
+      steps: [
+        {
+          title: '桌面：打开“线路”',
+          body: '点窗口左侧的“线路”①。可以在上方搜索②，也可以按“全部”“专线”“普通线路”筛选③，点一条线路即可选中。',
+          shot: 'linux/lines',
+          highlights: [
+            { n: 1, rect: [1.4, 26.0, 19.4, 9.2] },
+            { n: 2, rect: [25.4, 22.4, 42.4, 9.4] },
+            { n: 3, rect: [76.0, 22.4, 20.8, 9.4] },
+          ],
+        },
+        {
+          title: '服务器：查看并选择线路',
+          body: '运行 `asterlink nodes` 查看线路列表：序号、名称、地区、专线或普通线路和线路倍率，`*` 标出当前线路。再用 `asterlink use 2` 按序号选择，也可以写线路名称。',
+        },
+        {
+          title: '看懂线路倍率',
+          body: lineExplain,
+          shot: 'linux/lines-rate',
+          highlights: [{ n: 1, rect: [86.2, 44.0, 12.6, 36.0] }],
+        },
+      ],
+      note: {
+        kind: 'tip',
+        text: '已连接时换线路，窗口会先提示“会断开当前连接”，确认后需要重新连接；命令行选择后再运行一次 asterlink connect 即可切换。',
+      },
+    },
+    {
+      id: 'connect',
+      title: '第五步 连接与断开',
+      steps: [
+        {
+          title: '桌面：回到“连接”',
+          body: '点窗口左侧的“连接”①，页面中间是一个大圆形按钮②。',
+          shot: 'linux/connect-ready',
+          highlights: [
+            { n: 1, rect: [1.4, 11.2, 19.4, 6.2] },
+            { n: 2, rect: [52.6, 15.6, 17.0, 25.0], shape: 'circle' },
+          ],
+        },
+        {
+          title: '桌面：点圆形按钮连接',
+          body: '状态会依次显示“正在准备”“正在连接”，成功后显示“已连接”①，右下方显示“本次已用 X · 按倍率计 Y”②。连接中再点同一个按钮即可断开。',
+          shot: 'linux/connect-connected',
+          highlights: [
+            { n: 1, rect: [56.2, 44.2, 9.8, 6.4] },
+            { n: 2, rect: [75.4, 87.6, 19.8, 6.4] },
+          ],
+        },
+        {
+          title: '服务器：连接与断开',
+          body: '运行 `asterlink connect`，显示“已连接”即成功；`asterlink disconnect` 断开。`asterlink status` 查看连接状态、当前线路、本次用量和速度，加 `--watch` 每 2 秒刷新一次。',
+        },
+      ],
+      note: {
+        kind: 'tip',
+        text: '连接后，这台机器上所有用户、程序和容器的流量都会经过 AsterLink，并计入登录账号的套餐流量。',
+      },
+    },
+    {
+      id: 'usage',
+      title: '第六步 查看套餐与用量',
+      steps: [
+        {
+          title: '桌面：看套餐卡',
+          body: '“连接”页的套餐卡上有剩余流量①和到期时间②。看到“正在同步用量”表示刚用的流量正在上报，稍等片刻就会更新。',
+          shot: 'linux/plan-card',
+          highlights: [
+            { n: 1, rect: [36.4, 48.0, 22.4, 11.0] },
+            { n: 2, rect: [36.4, 58.0, 14.0, 11.0] },
+          ],
+        },
+        {
+          title: '服务器：查看状态',
+          body: '`asterlink status` 显示账号、套餐与到期时间、剩余流量（已确认的部分；与估算不同时两者都显示），以及本次的上传、下载和当前速度。',
+        },
+        {
+          title: '续费与升级',
+          body: '套餐用完或到期后，到网站的[套餐与订阅](/plans)续费，AsterLink 会自动同步，不需要重新登录。',
+        },
+        {
+          title: '桌面：看账户信息',
+          body: '点“账户”①可以查看账户、套餐、外观设置、后台服务状态和版本信息。',
+          shot: 'linux/account',
+          highlights: [{ n: 1, rect: [1.4, 25.0, 19.4, 6.2] }],
+        },
+      ],
+    },
+    {
+      id: 'background',
+      title: '后台运行与退出',
+      steps: [
+        {
+          title: '桌面：关闭窗口',
+          body: '桌面有托盘时（KDE Plasma、Xfce 自带；GNOME 需要 AppIndicator 扩展，Ubuntu 已自带），关闭窗口后 AsterLink 在托盘里继续运行，连接不受影响，第一次关闭时会有一条通知。没有托盘的桌面上，关闭窗口即退出；如果正在连接，会先请你确认“退出将断开连接”。',
+        },
+        {
+          title: '桌面：托盘菜单',
+          body: '点托盘里的 AsterLink 图标打开菜单，里面有“显示窗口”①、“连接”（连接后变为“断开”②）和“退出”③。“退出”会先断开连接，再结束登录和程序。',
+          shot: 'linux/tray',
+          highlights: [
+            { n: 1, rect: [4.0, 42.0, 92.0, 15.0], badge: 'end' },
+            { n: 2, rect: [4.0, 57.4, 92.0, 15.0], badge: 'end' },
+            { n: 3, rect: [4.0, 78.0, 92.0, 15.0], badge: 'end' },
+          ],
+        },
+        {
+          title: '窗口的登录与命令行的登录',
+          body: '在窗口里登录的，退出 AsterLink、注销桌面或关机时自动结算并退出登录。用命令行登录的会一直保持，直到运行 `asterlink logout`、停止后台服务或关机。',
+        },
+        {
+          title: '命令行登录后打开窗口',
+          body: '本机已经用命令行登录时，同一位用户打开窗口会直接显示这次登录，可以断开或连接；退出窗口不会结束命令行的登录。',
+          shot: 'linux/command-line-session',
+        },
+      ],
+    },
+    {
+      id: 'unattended',
+      title: '服务器：记住账号与开机自动连接',
+      steps: [
+        {
+          title: '记住账号',
+          body: '用 `asterlink login --remember` 登录。登录有效期（默认 12 小时）到了会自动用记住的密码重新登录一次，并重新连接原来的线路，期间会断开约数秒。密码只在服务器接受后才保存，保存在只有 root 能读的文件里，系统支持时还会用本机密钥加密。',
+        },
+        {
+          title: '开机自动连接',
+          body: '记住账号后运行 `asterlink autoconnect on`。之后后台服务每次启动（开机、升级、重启服务）都会自动登录并连接上次使用的线路；`asterlink autoconnect off` 关闭。`asterlink status` 里能看到两项是否开启。',
+        },
+        {
+          title: '密码改了以后',
+          body: '记住的密码被拒绝时只试一次：随即停止自动登录并清除记住的账号，`asterlink status` 显示“记住的密码已失效，已停止自动登录，请重新登录”。重新运行 `asterlink login --remember` 即可。',
+        },
+      ],
+      note: {
+        kind: 'warn',
+        text: '记住账号意味着这台机器会一直在线并持续使用套餐流量；不再需要时运行 asterlink logout，记住的账号会一并清除。',
+      },
+    },
+    {
+      id: 'server-network',
+      title: '服务器：SSH、防火墙与 Docker',
+      steps: [
+        {
+          title: 'SSH 和对外服务照常可用',
+          body: '连接后，从外部访问本机的 SSH、网站等服务照常回复，不经过线路；Docker 发布到主机端口的容器服务也一样。本机和容器主动访问外网的流量会经过线路，并计入套餐流量。',
+        },
+        {
+          title: '防火墙不用关',
+          body: 'ufw、firewalld、nftables、iptables 都可以保持开启。连接时 AsterLink 只为自己的虚拟网卡临时放行，不开放任何对外端口；断开后放行随之撤销，防火墙的配置文件不会被修改。',
+        },
+        {
+          title: '用诊断命令排查',
+          body: '遇到问题先运行 `asterlink diagnose`。它会检查运行权限、虚拟网卡、系统版本、网络过滤支持、其他网络加速工具、物理网络、DNS 设置和防火墙，并输出可以发给客服的诊断信息，其中不含密码和邮箱。',
+        },
+      ],
+      note: {
+        kind: 'tip',
+        text: '第一次在远程服务器上连接时，建议先在云服务商的网页控制台里开一个备用终端，万一远程连接出现问题也能操作。',
+      },
+    },
+    {
+      id: 'upgrade',
+      title: '升级与卸载',
+      steps: [
+        {
+          title: '升级',
+          body: '下载新版本，用安装时的同一种方式再装一次即可（例如 `sudo apt install ./新文件名.deb`），记住的账号会保留。后台服务会自动重启，开启了开机自动连接的机器会重新连接。打开着的窗口会显示“AsterLink 已更新”，点“重新打开”即可。',
+          shot: 'linux/updated',
+        },
+        {
+          title: '卸载',
+          body: 'deb：`sudo apt remove asterlink` 卸载并保留记住的账号和设备标识，`sudo apt purge asterlink` 一并删除。rpm：`sudo dnf remove asterlink`（openSUSE 用 `sudo zypper remove asterlink`）会同时删除这些数据。压缩包：运行 `sudo /usr/libexec/asterlink/uninstall.sh`，加 `--purge` 一并删除。卸载时会先断开连接，把网络恢复到连接之前的样子。',
+        },
+        {
+          title: '各用户自己的设置',
+          body: '桌面应用的偏好（`~/.config/asterlink/`）和密钥环里记住的密码属于各个用户，卸载不会删除，需要时由该用户自己删除。',
+        },
+      ],
+      note: {
+        kind: 'tip',
+        text: '删除数据后重新安装，会被当作一台新设备，可能暂时多占一个在线设备名额。',
+      },
+    },
+  ],
+  faq: [
+    {
+      q: '在远程服务器上连接，会断开 SSH 吗？',
+      a: '不会。外部访问本机的连接按原路返回，连接、使用和断开的过程中 SSH 都保持不断。稳妥起见，第一次使用时仍建议在云服务商的网页控制台里留一个备用终端。',
+    },
+    {
+      q: '连接后打不开云服务商的内网域名怎么办？',
+      a: '连接期间域名解析都经过线路，云服务商只在内网能解析的名称（例如以 .internal 结尾的）会解析失败。需要访问这些地址时请先运行 `asterlink disconnect` 断开。',
+    },
+    {
+      q: '桌面上看不到托盘图标怎么办？',
+      a: 'GNOME 需要启用 AppIndicator 扩展（Ubuntu 已自带）。没有托盘的桌面上，关闭窗口即退出 AsterLink，“账户”页也会这样说明；从应用菜单可以随时重新打开。',
+    },
+    {
+      q: '提示“本机的另一位用户正在使用 AsterLink”怎么办？',
+      a: '同一时间只有一个登录。等对方退出登录，或由 root 运行 `asterlink logout` 结束它，再重新登录。',
+    },
+    {
+      q: '提示“检测到其他网络加速工具正在运行”怎么办？',
+      a: '本机已有接管全部流量的隧道或加速工具时，AsterLink 不会连接，以免两者冲突。先关闭它再连接；只连公司或家里内网的组网工具不受影响。',
+    },
+    {
+      q: '服务器上的 UDP 服务在连接后收不到回复？',
+      a: '少数监听所有地址、并按普通方式回复的 UDP 服务，在连接期间的回复会经过线路，外部客户端收不到正确的回复。常见的 DNS 服务器不受影响；遇到这种情况，请把该服务绑定到具体的 IP 地址。',
+    },
+  ],
+};
+
+export const platforms: Record<PlatformId, Platform> = { windows, macos, android, ios, linux };
 
 /** The questions every platform answers, with that platform's own button names. */
 export function commonFaq(id: PlatformId): Faq[] {
@@ -978,16 +1314,18 @@ export function faqFor(id: PlatformId): Faq[] {
 export type Inline =
   | { type: 'text'; text: string }
   | { type: 'strong'; text: string }
+  | { type: 'code'; text: string }
   | { type: 'link'; text: string; href: string };
 
-/** Splits a guide text into plain, emphasised and linked pieces. */
+/** Splits a guide text into plain, emphasised, command and linked pieces. */
 export function parseInline(text: string): Inline[] {
   const out: Inline[] = [];
-  const pattern = /\*\*([^*]+)\*\*|\[([^\]]+)\]\(([^)]+)\)/g;
+  const pattern = /\*\*([^*]+)\*\*|\[([^\]]+)\]\(([^)]+)\)|`([^`]+)`/g;
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     if (match.index > last) out.push({ type: 'text', text: text.slice(last, match.index) });
     if (match[1] !== undefined) out.push({ type: 'strong', text: match[1] });
+    else if (match[4] !== undefined) out.push({ type: 'code', text: match[4] });
     else out.push({ type: 'link', text: match[2], href: match[3] });
     last = match.index + match[0].length;
   }
@@ -1026,12 +1364,14 @@ export const isPlatformId = (value: string | null | undefined): value is Platfor
 
 /**
  * The platform of a browser's User-Agent. An iPad's Safari reports a Mac, so it lands on macOS
- * (the iPad is not supported either way); anything unknown gets Windows.
+ * (the iPad is not supported either way); a Linux desktop (X11 or Wayland browsers say "Linux" or
+ * "X11"; Android says Linux too and is checked first) gets Linux; anything unknown gets Windows.
  */
 export function detectPlatform(userAgent: string): PlatformId {
   if (/iPhone|iPod/i.test(userAgent)) return 'ios';
   if (/Android/i.test(userAgent)) return 'android';
   if (/Macintosh|Mac OS X|iPad/i.test(userAgent)) return 'macos';
+  if (/\bLinux\b|\bX11\b/i.test(userAgent) && !/CrOS/i.test(userAgent)) return 'linux';
   return 'windows';
 }
 
@@ -1047,7 +1387,7 @@ export function legacyGuideTarget(param: string | string[] | undefined): string 
 
 /** What the page knows about a released client (the version only; nothing else leaves the server). */
 export type GuideDownloads = Record<
-  'windows' | 'macos' | 'android' | 'ios',
+  'windows' | 'macos' | 'android' | 'ios' | 'linux',
   { version: string } | null
 >;
 

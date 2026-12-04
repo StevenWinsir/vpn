@@ -9,6 +9,7 @@ import {
   iosInstallLink,
   iosManifest,
   iosManifestPath,
+  linuxCommands,
   megabytes,
   platformView,
   sanitizeDownloads,
@@ -16,9 +17,11 @@ import {
 import {
   clientAddress,
   createDownloadSource,
+  missingDownloadResponse,
   redirectResponse,
   resolveDownload,
   upstreamHeaders,
+  wantsPage,
 } from '../src/lib/download-source.ts';
 
 // The public download pages (handoff_download.md 6, D4, D9, D10, D11): what the backend's list
@@ -310,6 +313,59 @@ test('redirects are never cached, indexed or sent with a referrer', () => {
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
   assert.equal(response.headers.get('x-robots-tag'), 'noindex');
+});
+
+test('Linux server commands: the site path, the hash check before the install, no pipe into a shell', () => {
+  const entries = sanitizeDownloads({
+    downloads: [
+      row('linux', 'x64', 'deb', { app_version: '1.0.0', sha256: sha(2) }),
+      row('linux', 'arm64', 'rpm', { app_version: '1.0.0', sha256: sha(3) }),
+      row('linux', 'x64', 'tar.gz', { app_version: '1.0.1', sha256: sha(4) }),
+      row('linux', 'x64', 'appimage', { app_version: '1.0.0' }),
+      row('windows', 'x64', 'exe'),
+    ],
+  });
+  const commands = linuxCommands(entries, 'https://www.example.com');
+  assert.deepEqual(
+    commands.map((c) => c.key),
+    ['x64/deb', 'x64/tar.gz', 'arm64/rpm'],
+    'page order, AppImage (D7) and other platforms left out',
+  );
+  const [deb, tar, rpm] = commands;
+  assert.deepEqual(deb.lines, [
+    "curl -fL -o AsterLink-1.0.0-linux-x64.deb 'https://www.example.com/download/get/linux/x64/deb'",
+    `echo '${sha(2)}  AsterLink-1.0.0-linux-x64.deb' | sha256sum -c`,
+    'sudo apt install --no-install-recommends ./AsterLink-1.0.0-linux-x64.deb',
+  ]);
+  assert.equal(deb.title, 'x64 · deb 包（Ubuntu、Debian）');
+  assert.deepEqual(rpm.lines.slice(2), [
+    'sudo dnf install --setopt=install_weak_deps=False ./AsterLink-1.0.0-linux-arm64.rpm',
+  ]);
+  assert.deepEqual(tar.lines.slice(2), [
+    'tar -xzf AsterLink-1.0.1-linux-x64.tar.gz',
+    'sudo ./AsterLink-1.0.1-linux-x64/install.sh',
+  ]);
+  for (const c of commands) {
+    assert.match(c.lines[0], /^curl -fL -o \S+ '[^']+\/download\/get\/linux\//);
+    assert.match(c.lines[1], /sha256sum -c$/);
+    for (const line of c.lines) assert.doesNotMatch(line, /\|\s*(sudo\s+)?(ba)?sh\b/, line);
+  }
+  assert.deepEqual(linuxCommands([], 'https://www.example.com'), []);
+});
+
+test('a command-line download of a missing file fails with 404 instead of saving a page', async () => {
+  const headers = (h) => new Headers(h);
+  assert.equal(wantsPage(headers({ accept: 'text/html,application/xhtml+xml,*/*;q=0.8' })), true);
+  assert.equal(wantsPage(headers({ 'sec-fetch-mode': 'navigate' })), true);
+  assert.equal(wantsPage(headers({ 'sec-fetch-dest': 'document', accept: '*/*' })), true);
+  assert.equal(wantsPage(headers({ accept: '*/*', 'user-agent': 'curl/8.5.0' })), false);
+  assert.equal(wantsPage(headers({ 'user-agent': 'Wget/1.21.4' })), false);
+  const response = missingDownloadResponse();
+  assert.equal(response.status, 404);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(response.headers.get('x-robots-tag'), 'noindex');
+  assert.match(response.headers.get('content-type'), /^text\/plain/);
+  assert.match(await response.text(), /下载不存在/);
 });
 
 test('formatting', () => {

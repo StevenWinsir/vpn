@@ -51,7 +51,7 @@ export function GuideHub({ downloads }: { downloads: GuideDownloads }) {
           <Title order={2} size="h4" id="platforms-title" mb="sm">
             选择你的设备
           </Title>
-          <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="md">
+          <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">
             {platformIds.map((id) => {
               const platform = platforms[id];
               const Icon = icons[platform.icon];

@@ -376,7 +376,7 @@ func TestPaymentAcceptanceFixture(t *testing.T) {
 		case "/fixture/downloads":
 			// empty: no entry at all (the console spec starts from nothing); base: the published
 			// Android build every other spec expects; multi: several platforms and architectures
-			// for the download page spec.
+			// for the download page spec; linux: the Linux card and its server commands.
 			if e := seedFixtureDownloads(db, r.URL.Query().Get("set"), clock.Now()); e != nil {
 				w.WriteHeader(400)
 				return
@@ -530,6 +530,16 @@ func fixtureDownloads(set string) ([]model.ClientDownload, bool) {
 				SHA256: hash("06"), SizeBytes: size(52428800), BundleID: text("com.example.asterlink"), Published: true},
 			{Platform: "ios", Arch: "arm64", Format: "testflight", AppVersion: "1.2.3", URL: "https://testflight.apple.com/join/AbCdEf", Published: true},
 		}, true
+	case "linux":
+		// handoff_linux.md round 8: the Linux card with its server commands; arm64 has a deb only,
+		// and the arm64 rpm is not published (its path must not lead anywhere).
+		linux := func(arch, format, b string, bytes int64, published bool) model.ClientDownload {
+			return model.ClientDownload{Platform: "linux", Arch: arch, Format: format, AppVersion: "1.0.0",
+				URL: "https://downloads.example.test/AsterLink-1.0.0-linux-" + arch + "." + format, SHA256: hash(b), SizeBytes: size(bytes), Published: published}
+		}
+		return []model.ClientDownload{android,
+			linux("x64", "deb", "a1", 54358668, true), linux("x64", "rpm", "a2", 54368764, true), linux("x64", "tar.gz", "a3", 60311210, true),
+			linux("arm64", "deb", "a4", 48258738, true), linux("arm64", "rpm", "a5", 48268488, false)}, true
 	}
 	return nil, false
 }

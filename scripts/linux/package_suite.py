@@ -837,15 +837,17 @@ class Run(ds.Run):
                             '(login form enabled %s)' % (command, user, DESKTOP_DISPLAY, s.hello, exe.get('exe'), form.get('enabled')))
                 tray = s.call('tray').get('tray') or {}
                 labels = [e['label'].replace('_', '') for e in tray.get('entries', [])]
-                s.call('close')
-                time.sleep(3)
-                hidden = not s.call('text', id='Email').get('found')
+                closed = s.call('close')
+                # Hiding and the notification follow the close asynchronously: wait for them (up to 15 s) rather than a
+                # fixed 3 s, which a loaded runner can outlast.
+                hidden = wait_for(lambda: not s.call('text', id='Email').get('found'), 15)
+                wait_for(lambda: len(s.call('notifications').get('notifications', [])) >= 1, 10)
                 alive = s.call('alive').get('alive')
                 notes = s.call('notifications').get('notifications', [])
                 self.record(prefix + '.tray', '显示窗口' in labels and '退出' in labels and hidden and alive and len(notes) == 1,
-                            'status notifier item registered with the panel: title %r, menu %s; the close button hid the window (%s) and the app '
-                            'kept running (%s) with one notification %s' % (tray.get('title'), labels, hidden, alive,
-                                                                            [(n.get('summary'), n.get('body')) for n in notes]))
+                            'status notifier item registered with the panel: title %r, menu %s; the close button (%s) hid the window (%s) '
+                            'and the app kept running (%s) with one notification %s' % (tray.get('title'), labels, closed, hidden, alive,
+                                                                                         [(n.get('summary'), n.get('body')) for n in notes]))
                 again = s.call('second', timeout=40)
                 back = s.wait('Email', 20)
                 self.record('L7.single_instance', again.get('exit') == 0 and again.get('seconds', 99) < 15 and again.get('first_alive') and back.get('found'),
@@ -868,14 +870,18 @@ class Run(ds.Run):
                 new = s.call('exe')
                 state = self.cli('status')[1]
                 s.shot('reopened')
-                self.record('L7-05.reopen', upgraded.returncode == 0 and notice.get('found') and pressed.get('ok') and adopted.get('adopted')
-                            and not adopted.get('old_alive') and new.get('exe') == str(GUI) and ready.get('found') and ready.get('enabled')
-                            and self.daemon_version() == VERSIONS[1],
-                            '%s -> %s while the window was open (old window pid %s running %r): it said %r / %r with the button %r; pressed: the old '
-                            'window ended (%s) and a new one started (pid %s, %r) which the upgraded daemon (%s, %s) admitted (login form enabled %s)' % (
-                                VERSIONS[0], VERSIONS[1], old.get('pid'), old.get('exe'), notice.get('text') or notice.get('name'),
-                                message.get('text') or message.get('name'), action.get('name') or action.get('text'),
-                                not adopted.get('old_alive'), new.get('pid'), new.get('exe'), self.daemon_version(), state.get('state'), ready.get('enabled')))
+                # The button is judged by what it did: the old window ends at once (it hands over and exits), so the accessibility
+                # action's own answer can be lost with the process (main run 47132122598: everything happened, the press said no).
+                daemon_now = self.daemon_version()
+                self.record('L7-05.reopen', upgraded.returncode == 0 and notice.get('found') and pressed.get('found') and adopted.get('adopted')
+                            and not adopted.get('old_alive') and adopted.get('pid') != old.get('pid') and new.get('exe') == str(GUI)
+                            and ready.get('found') and ready.get('enabled') and daemon_now == VERSIONS[1],
+                            '%s -> %s while the window was open (upgrade exit %s; old window pid %s running %r): it said %r / %r with the button %r; '
+                            'pressed (%s): the old window ended (%s) and a new one started (pid %s, %r) which the upgraded daemon (%s, %s) admitted '
+                            '(login form enabled %s)' % (
+                                VERSIONS[0], VERSIONS[1], upgraded.returncode, old.get('pid'), old.get('exe'), notice.get('text') or notice.get('name'),
+                                message.get('text') or message.get('name'), action.get('name') or action.get('text'), pressed,
+                                not adopted.get('old_alive'), new.get('pid'), new.get('exe'), daemon_now, state.get('state'), ready.get('enabled')))
             finally:
                 s.end()
 

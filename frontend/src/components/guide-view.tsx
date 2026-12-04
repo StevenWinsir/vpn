@@ -8,6 +8,7 @@ import {
   Alert,
   Anchor,
   Button,
+  Code,
   Container,
   Group,
   Modal,
@@ -28,6 +29,7 @@ import {
   IconInfoCircle,
   IconMessageCircleQuestion,
   IconAlertTriangle,
+  IconTerminal2,
   IconZoomIn,
 } from '@tabler/icons-react';
 import { useAuth } from './providers';
@@ -54,6 +56,7 @@ export const icons = {
   apple: IconBrandApple,
   android: IconBrandAndroid,
   phone: IconDeviceMobile,
+  linux: IconTerminal2,
 } as const;
 
 export function Rich({ text }: { text: string }) {
@@ -61,6 +64,12 @@ export function Rich({ text }: { text: string }) {
     <>
       {parseInline(text).map((part, index) => {
         if (part.type === 'strong') return <strong key={index}>{part.text}</strong>;
+        if (part.type === 'code')
+          return (
+            <Code key={index} className="guide-code">
+              {part.text}
+            </Code>
+          );
         if (part.type === 'link')
           return (
             <Anchor key={index} component={Link} href={part.href} inherit>
@@ -336,7 +345,7 @@ export function BeforeYouStart() {
   );
 }
 
-// The device switch is four plain links (handoff_seo.md 6.1): each platform has its own address,
+// The device switch is five plain links (handoff_seo.md 6.1): each platform has its own address,
 // so the browser's back and forward buttons step through the platforms a visitor looked at. The
 // scroll position stays, as it did when the switch rewrote the query.
 function PlatformSwitch({ id }: { id: PlatformId }) {
@@ -410,13 +419,13 @@ export function GuideView({ id, downloads }: { id: PlatformId; downloads: GuideD
                 })()}
                 <div>
                   <Title order={2} size="h4">
-                    {platform.name} 适用设备
+                    {platform.name} {platform.sections[0].title}
                   </Title>
                   <Text size="sm" mt={2}>
                     {platform.device}
                   </Text>
                   <Text size="sm" c="dimmed" mt="xs">
-                    {platform.sections[0].steps[0].body}
+                    <Rich text={platform.sections[0].steps[0].body} />
                   </Text>
                 </div>
               </Group>

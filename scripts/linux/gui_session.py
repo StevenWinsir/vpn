@@ -239,13 +239,24 @@ def close_window():
     if not found:
         return {'ok': False, 'windows': 0}
     screen = display.Display()
-    window = screen.create_resource_object('window', int(found[-1]))
+    # The app's main window is its largest visible one: the framework may map small helper windows for
+    # the same process, and xdotool lists them in no fixed order (on Fedora the last one was not the
+    # main window, so the close went nowhere; main run 47132122598, L7-02.tray).
+    sizes = {}
+    for wid in found:
+        try:
+            geometry = screen.create_resource_object('window', int(wid)).get_geometry()
+            sizes[wid] = geometry.width * geometry.height
+        except Exception:  # noqa: BLE001 - a window that went away meanwhile is not a candidate
+            sizes[wid] = -1
+    chosen = max(found, key=lambda wid: sizes[wid])
+    window = screen.create_resource_object('window', int(chosen))
     message = protocol.event.ClientMessage(window=window, client_type=screen.intern_atom('WM_PROTOCOLS'),
                                            data=(32, [screen.intern_atom('WM_DELETE_WINDOW'), X.CurrentTime, 0, 0, 0]))
     window.send_event(message)
     screen.flush()
     screen.close()
-    return {'ok': True, 'windows': len(found)}
+    return {'ok': True, 'windows': len(found), 'area': sizes[chosen]}
 
 
 # ---------------------------------------------------------------------------------------------- desktop panel stand-in

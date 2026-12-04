@@ -4,7 +4,8 @@
     "macos": "python3 scripts/test-native-macos.py --suite ui → artifacts/native-macos/<run>-ui (Debug preview, release look)",
     "windows": "python3 scripts/test-native-windows.py --suite ui on Windows, or the windows-ui-preview artifact of the Windows CI run",
     "android": "python3 scripts/test-native-android.py --suite ui → GuideScreenshotTest guide-*.png (release build facts)",
-    "ios": "python3 scripts/test-native-ios.py --suite ui → artifacts/native-ios/ui/screenshots (status bar fixed at 9:41)"
+    "ios": "python3 scripts/test-native-ios.py --suite ui → artifacts/native-ios/ui/screenshots (status bar fixed at 9:41)",
+    "linux": "python3 scripts/test-native-linux.py --suite gui → the linux-gui artifact of the Linux CI run, folder gui/preview (headless preview at 100 %, release version 1.0.0)"
   },
   "shots": [
     {
@@ -314,6 +315,117 @@
       "width": 600,
       "alt": "AsterLink“我的”页的系统权限部分：通知和 VPN 配置的状态，VPN 配置显示“尚未添加”",
       "crop": [0, 446, 1206, 866]
+    },
+    {
+      "key": "linux/login-service-start",
+      "platform": "linux",
+      "scene": "04-login-service-start",
+      "source": "04-login-service-start.png",
+      "device": "desktop",
+      "width": 1440,
+      "alt": "AsterLink 登录页，上方是“后台服务未运行”卡片，卡片里有启动命令 sudo systemctl start asterlinkd、“复制命令”和“重新检测”两个按钮"
+    },
+    {
+      "key": "linux/login-permission",
+      "platform": "linux",
+      "scene": "03-login-service-permission",
+      "source": "03-login-service-permission.png",
+      "device": "desktop",
+      "width": 1440,
+      "alt": "AsterLink 登录页，上方是“当前用户无权使用 AsterLink”卡片，说明要在桌面会话中打开或加入 asterlink 用户组，下面有“重新检测”按钮"
+    },
+    {
+      "key": "linux/login",
+      "platform": "linux",
+      "scene": "01-login",
+      "source": "01-login.png",
+      "device": "desktop",
+      "width": 1440,
+      "alt": "AsterLink 登录页，右侧依次是邮箱、密码输入框、“记住密码”勾选框和“登录”按钮"
+    },
+    {
+      "key": "linux/connect-ready",
+      "platform": "linux",
+      "scene": "10-connect-ready",
+      "source": "10-connect-ready.png",
+      "device": "desktop",
+      "width": 1440,
+      "alt": "AsterLink 连接页，左侧是连接、线路、账户三个页面，中间是未连接状态的大圆形按钮，下方是当前线路、套餐和实时速率三张卡片"
+    },
+    {
+      "key": "linux/connect-connected",
+      "platform": "linux",
+      "scene": "12-connect-connected",
+      "source": "12-connect-connected.png",
+      "device": "desktop",
+      "width": 1440,
+      "alt": "AsterLink 连接页显示“已连接”，右下角的实时速率卡片显示上传下载速度和“本次已用 430.00 MB · 按倍率计 430.00 MB”"
+    },
+    {
+      "key": "linux/plan-card",
+      "platform": "linux",
+      "scene": "10-connect-ready",
+      "source": "10-connect-ready.png",
+      "crop": [256, 393, 712, 203],
+      "device": "desktop",
+      "width": 1440,
+      "alt": "连接页下方的三张卡片：当前线路东京专线 01，套餐卡显示剩余 137.50 GB 和 2026-12-26 到期，实时速率"
+    },
+    {
+      "key": "linux/lines",
+      "platform": "linux",
+      "scene": "20-lines",
+      "source": "20-lines.png",
+      "crop": [0, 0, 1000, 470],
+      "device": "desktop",
+      "width": 1440,
+      "alt": "AsterLink 线路页，上方是搜索框和“全部”“专线”“普通线路”筛选，下面按地区分组列出线路"
+    },
+    {
+      "key": "linux/lines-rate",
+      "platform": "linux",
+      "scene": "20-lines",
+      "source": "20-lines.png",
+      "crop": [256, 166, 712, 90],
+      "device": "desktop",
+      "width": 1440,
+      "alt": "线路列表中的一行：东京专线 01，标有“专线”和“线路倍率 1×”"
+    },
+    {
+      "key": "linux/account",
+      "platform": "linux",
+      "scene": "30-account",
+      "source": "30-account.png",
+      "device": "desktop",
+      "width": 1440,
+      "alt": "AsterLink 账户页，显示账户邮箱、套餐与到期日、“续费或升级”等按钮，以及外观和通用设置"
+    },
+    {
+      "key": "linux/tray",
+      "platform": "linux",
+      "scene": "42-tray-connected",
+      "source": "42-tray-connected.png",
+      "device": "menubar",
+      "width": 400,
+      "alt": "AsterLink 托盘菜单：第一行是“已连接 · 东京专线 01”，下面是“显示窗口”“断开”和“退出”"
+    },
+    {
+      "key": "linux/command-line-session",
+      "platform": "linux",
+      "scene": "19-connect-command-line-session",
+      "source": "19-connect-command-line-session.png",
+      "device": "desktop",
+      "width": 1440,
+      "alt": "AsterLink 连接页显示“已连接”，上方提示“由命令行登录。关闭或退出 AsterLink 不会结束这次登录，连接会保持。”"
+    },
+    {
+      "key": "linux/updated",
+      "platform": "linux",
+      "scene": "36-connect-updated",
+      "source": "36-connect-updated.png",
+      "device": "desktop",
+      "width": 1440,
+      "alt": "AsterLink 连接页上方的提示“AsterLink 已更新，请重新打开以使用新版本。”和“重新打开”按钮"
     }
   ],
   "pendingManual": [

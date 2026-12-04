@@ -90,7 +90,7 @@ export function canonicalHost(origin: string, host: string | null | undefined): 
 }
 
 /**
- * The page routes of src/app; every page file declares its own (test:seo checks this). The four
+ * The page routes of src/app; every page file declares its own (test:seo checks this). The five
  * platform guides share one dynamic page file.
  */
 export type Route =
@@ -102,6 +102,7 @@ export type Route =
   | '/guide/macos'
   | '/guide/android'
   | '/guide/ios'
+  | '/guide/linux'
   | '/terms'
   | '/privacy'
   | '/login'
@@ -145,6 +146,7 @@ export const policies: Record<Route, Policy> = {
   '/guide/macos': open,
   '/guide/android': open,
   '/guide/ios': open,
+  '/guide/linux': open,
   '/terms': open,
   '/privacy': open,
   '/login': reachable,

@@ -35,6 +35,7 @@ const agents = {
   android:
     'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36',
   ios: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+  linux: 'Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0',
 } as const;
 
 async function shot(page: Page, name: string) {
@@ -98,7 +99,7 @@ test('a visitor who is signed out can read it, with the sidebar and without a re
   expect(entries).toContain('使用教程');
   await expect(navbar(page).locator('a.nav-link.active')).toHaveText('使用教程');
   await expect(page.getByTestId('guide-before')).toHaveCount(4);
-  await expect(page.getByTestId('guide-hub-card')).toHaveCount(4);
+  await expect(page.getByTestId('guide-hub-card')).toHaveCount(5);
   // A platform page keeps the sidebar entry lit (S3-04) and offers the help block.
   await page.getByRole('link', { name: '查看 Windows 教程' }).click();
   await expect(page).toHaveURL(/\/guide\/windows$/);
@@ -122,7 +123,7 @@ test('each platform has its own address; the switch is links, back and forward s
   await expect(page.getByRole('heading', { level: 3, name: '用 Safari 打开下载页' })).toBeVisible();
   const history = await page.evaluate(() => window.history.length);
   const switcher = page.getByRole('navigation', { name: '选择设备' });
-  await expect(switcher.getByRole('link')).toHaveCount(4);
+  await expect(switcher.getByRole('link')).toHaveCount(5);
   await expect(switcher.locator('a[aria-current="page"]')).toHaveText('iPhone');
 
   // The switch keeps the reading position, as it did before.
@@ -153,6 +154,7 @@ test('each platform has its own address; the switch is links, back and forward s
     ['Windows', 'windows'],
     ['macOS', 'macos'],
     ['iPhone', 'ios'],
+    ['Linux', 'linux'],
   ] as const) {
     await switcher.getByRole('link', { name: label }).click();
     await expect(platform(page)).toHaveAttribute('data-platform', value);
@@ -166,8 +168,10 @@ test('each platform has its own address; the switch is links, back and forward s
   await expect(page).toHaveURL(/\/guide\/macos$/);
   await expect(platform(page)).toHaveAttribute('data-platform', 'macos');
   await page.goto('/guide?platform=linux');
+  await expect(page).toHaveURL(/\/guide\/linux$/);
+  await page.goto('/guide?platform=beos');
   await expect(page).toHaveURL(/\/guide$/);
-  await expect(page.getByTestId('guide-hub-card')).toHaveCount(4);
+  await expect(page.getByTestId('guide-hub-card')).toHaveCount(5);
   await context.close();
 });
 
@@ -205,10 +209,16 @@ test('every platform has the full outline; the package hint follows the release'
     '常见问题',
     '仍未解决',
   ];
-  for (const id of ['windows', 'macos', 'android', 'ios']) {
+  // Linux (handoff_linux.md 9.4) names its first two parts for what they are on Linux and adds
+  // the two server parts.
+  const linuxOutline = outline.map((title) =>
+    title === '适用设备' ? '适用系统' : title === '第二步 首次授权' ? '第二步 使用权限' : title,
+  );
+  linuxOutline.splice(7, 0, '服务器：记住账号与开机自动连接', '服务器：SSH、防火墙与 Docker');
+  for (const id of ['windows', 'macos', 'android', 'ios', 'linux']) {
     await page.goto(`/guide/${id}`);
     await expect(platform(page)).toHaveAttribute('data-platform', id);
-    for (const title of outline)
+    for (const title of id === 'linux' ? linuxOutline : outline)
       await expect(
         page.getByRole('heading', { name: new RegExp(title) }).first(),
         `${id}: ${title}`,
@@ -241,10 +251,10 @@ test('every platform has the full outline; the package hint follows the release'
 
 test('the download page links to the matching guide and keeps its anchors', async ({ page }) => {
   await page.goto('/download');
-  // Windows, macOS, Android, iPhone each link to their guide; Linux has none yet (handoff_download.md D12).
+  // Every platform links to its guide; Linux since handoff_linux.md round 8.
   const links = page.getByTestId('download-guide-link');
-  await expect(links).toHaveCount(4);
-  for (const [i, id] of ['windows', 'macos', 'android', 'ios'].entries())
+  await expect(links).toHaveCount(5);
+  for (const [i, id] of ['windows', 'macos', 'android', 'ios', 'linux'].entries())
     await expect(links.nth(i)).toHaveAttribute('href', `/guide/${id}`);
   for (const id of ['windows', 'macos', 'android', 'ios', 'linux'])
     await expect(page.locator(`#${id}`)).toHaveCount(1);
@@ -277,16 +287,16 @@ test('no horizontal overflow at phone and desktop width; both themes are kept as
       [1280, 900],
     ]) {
       await page.setViewportSize({ width, height });
-      for (const id of ['windows', 'macos', 'android', 'ios']) {
+      for (const id of ['windows', 'macos', 'android', 'ios', 'linux']) {
         await page.goto(`/guide/${id}`);
         await expect(platform(page)).toHaveAttribute('data-platform', id);
         expect(await overflowing(page), `${id} ${width}px ${scheme}`).toEqual([]);
-        // The four device names all sit inside the viewport (the control does not scroll).
+        // The five device names all sit inside the viewport (the control does not scroll).
         for (const box of await page
           .locator('.guide-seg a')
           .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().right)))
           expect(box, `${id} ${width}px device switch`).toBeLessThanOrEqual(width);
-        // All four platforms, both widths, both themes are kept as evidence (G-18); no picture is broken (G-17).
+        // All five platforms, both widths, both themes are kept as evidence (G-18); no picture is broken (G-17).
         await shot(page, `guide-${id}-${width}-${scheme}`);
         const broken = await page.evaluate(() =>
           [...document.images]
@@ -302,7 +312,7 @@ test('no horizontal overflow at phone and desktop width; both themes are kept as
 
 // ---- pictures (round 2) -------------------------------------------------------------------------
 
-const ids: PlatformId[] = ['windows', 'macos', 'android', 'ios'];
+const ids: PlatformId[] = ['windows', 'macos', 'android', 'ios', 'linux'];
 const shotCount = (id: PlatformId) =>
   platforms[id].sections.flatMap((section) => section.steps).filter((step) => step.shot).length;
 
@@ -421,4 +431,28 @@ test('the marks sit on their buttons: one picture per platform kept as evidence'
     }
     await context.close();
   }
+});
+
+test('the Linux guide shows its commands as code and the desktop and server halves', async ({
+  page,
+}) => {
+  await page.goto('/guide/linux');
+  await expect(platform(page)).toHaveAttribute('data-platform', 'linux');
+  await expect(page.getByRole('heading', { level: 1, name: 'Linux 使用教程' })).toBeVisible();
+  const codes = await platform(page).locator('code.guide-code').allTextContents();
+  for (const command of [
+    'asterlink login',
+    'asterlink connect',
+    'asterlink login --remember',
+    'asterlink autoconnect on',
+    'sudo usermod -aG asterlink 用户名',
+    'asterlink diagnose',
+  ])
+    expect(codes, command).toContain(command);
+  // No mark of the text format shows raw on the page.
+  const text = await platform(page).innerText();
+  expect(text).not.toMatch(/`|\*\*|\]\(/);
+  expect(text).not.toMatch(/VPN|Mihomo|Clash|内核/i);
+  await expect(page.getByRole('heading', { name: '服务器：SSH、防火墙与 Docker' })).toBeVisible();
+  await shot(page, 'guide-linux-commands');
 });

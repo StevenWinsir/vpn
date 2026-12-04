@@ -1518,9 +1518,27 @@ def main():
             dl_admin = signed_in(plans_now.url, (admin_email, admin_password))
             dl_admin.call('/admin/console/downloads', {'platform': 'windows', 'arch': 'x64', 'format': 'exe', 'app_version': '1.2.3', 'url': dl_url,
                 'sha256': 'ab' * 32, 'size_bytes': 1048576, 'published': True}, origin=web_url, expected=201)
-            assert [(d['platform'], d['app_version']) for d in plans_now.call('/downloads')['downloads']] == [('windows', '1.2.3')]
+            # The Linux client (handoff_linux.md round 8): its three x64 packages as the packaging sheet lists them.
+            linux_urls = {fmt: f'https://downloads.example.test/AsterLink-1.0.0-linux-x64.{fmt}' for fmt in ('deb', 'rpm', 'tar.gz')}
+            for fmt, url in linux_urls.items():
+                dl_admin.call('/admin/console/downloads', {'platform': 'linux', 'arch': 'x64', 'format': fmt, 'app_version': '1.0.0', 'url': url,
+                    'sha256': 'cd' * 32, 'size_bytes': 54358668, 'published': True}, origin=web_url, expected=201)
+            published = sorted((d['platform'], d['arch'], d['format'], d['app_version']) for d in plans_now.call('/downloads')['downloads'])
+            assert published == sorted([('windows', 'x64', 'exe', '1.2.3')] + [('linux', 'x64', fmt, '1.0.0') for fmt in linux_urls]), published
             assert redirect_of(plans_now.url, '/downloads/windows/x64/exe') == (302, dl_url)
+            for fmt, url in linux_urls.items():
+                assert redirect_of(plans_now.url, f'/downloads/linux/x64/{fmt}') == (302, url)
             downloads_before = fingerprint(up_db, ['client_downloads'])
+
+            def linux_login(url):
+                # A Linux client signs in (platform "linux") and reads its nodes with the token.
+                token = Client(url).call('/client/login', {'email': up_a[0], 'password': up_a[1], 'device_id': str(uuid.uuid4()),
+                    'platform': 'linux', 'app_version': 'release-drill'})['token']
+                Client(url).call('/client/nodes', token=token)
+                return token
+            linux_login(plans_now.url)
+            linux_sessions = lambda: int(up_sql(f"SELECT count(*) FROM rehearsal.native_sessions WHERE user_id = '{up_a[2]}' AND platform = 'linux'"))
+            assert linux_sessions() == 1
             stop(process)
             summary['checks'].append('mid-period upgrades on the current binary: three accounts buy starter and every paid order records its value window; upgrade-options relates every plan (starter current, pro and max upgrades, the administrator-defined cheaper plan a downgrade with the no-refund words); the ordinary purchase request of a website from before upgrades is refused as before (409 plan_change_not_supported) with words naming the upgrade or the no-refund downgrade; one upgrade to pro is quoted exactly as the algorithm computes from the rows, paid by callback and keeps the subscription id, start and expiry while adding the granted traffic; two more upgrades stay pending and block any other order (409 pending_order_exists); the doctor sees no upgrade under review and warns that pro>max loses group JP1')
             summary['checks'].append('mixed deployment, the website of the release before upgrades (dbe75ca, built from its own tree) against the current backend: the other plans still read "当前套餐有效期内不能更换套餐，到期后可购买。" and stay disabled, renewal works, the order list shows the upgrade order as the plan with 0 days (display only), no request to an upgrade route and no page error')
@@ -1558,9 +1576,13 @@ def main():
             assert untouched_orders() == orders_kept, 'the old binary changed an order it must not touch'
             assert fingerprint(up_db, ['plans', 'shop_settings', 'coupons']) == shop_before
             assert redirect_of(plans_old.url, '/downloads/windows/x64/exe')[0] == 404
+            assert redirect_of(plans_old.url, '/downloads/linux/x64/deb')[0] == 404
+            linux_login(plans_old.url)
+            assert linux_sessions() == 2
             assert fingerprint(up_db, ['client_downloads']) == downloads_before, 'the old binary changed client_downloads'
             stop(process)
-            summary['checks'].append('client downloads across the plans rollback: the current binary publishes one Windows entry (public list without the address, 302 to it); dbe75ca has no download route (404) and leaves client_downloads byte-identical; after the re-upgrade the same redirect answers again')
+            summary['checks'].append('client downloads across the plans rollback: the current binary publishes one Windows entry and the three Linux x64 packages (public list without the address, 302 to each); dbe75ca has no download route (404) and leaves client_downloads byte-identical; after the re-upgrade the same redirects answer again')
+            summary['checks'].append('Linux client sign-in across the plans rollback (handoff_linux.md round 8): platform "linux" signs in and reads its nodes on the current binary, on dbe75ca and on the re-upgraded binary; each sign-in is one native session recorded as linux')
             summary['checks'].append('rollback to the release just before upgrades (dbe75ca, no down migration) over the new columns: no plan_upgrade_supported; a callback for a pending upgrade order puts it under review (state_conflict) and a person confirming it on the old console is refused (409 fulfil_conflict), the subscription untouched; the old binary renews the upgraded plan (30 more days) and sells starter to a new account, both orders without a value window (kind purchase); every other order, every other subscription and the plans, shop settings and coupons are byte-identical')
             summary['checks'].append('mixed deployment, this website against the real dbe75ca binary: the plans page uses its local rule ("到期后可购买", "当前套餐有效期内不能更换，到期后可购买。", rules without "升级"), no upgrade button and no request to an upgrade route, the order list renders and no page error')
 
@@ -1606,6 +1628,10 @@ def main():
             assert sub_state(up_d[2])[1] == 'pro' and up_sql(f"SELECT status FROM rehearsal.orders WHERE id = '{order_d['id']}'") == 'paid'
             assert fingerprint(up_db, ['plans', 'shop_settings', 'coupons']) == shop_before
             assert redirect_of(plans_back.url, '/downloads/windows/x64/exe') == (302, dl_url)
+            for fmt, url in linux_urls.items():
+                assert redirect_of(plans_back.url, f'/downloads/linux/x64/{fmt}') == (302, url)
+            linux_login(plans_back.url)
+            assert linux_sessions() == 3
             assert fingerprint(up_db, ['client_downloads']) == downloads_before
             stop(process)
             plan_people = [person[0] for person in (up_a, up_b, up_c, up_d)]

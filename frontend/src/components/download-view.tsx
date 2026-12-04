@@ -8,6 +8,7 @@ import {
   Button,
   Code,
   Container,
+  CopyButton,
   Group,
   List,
   Paper,
@@ -19,6 +20,8 @@ import {
   IconBrandAndroid,
   IconBrandApple,
   IconBrandWindows,
+  IconCheck,
+  IconCopy,
   IconDownload,
   IconInfoCircle,
   IconTerminal2,
@@ -26,6 +29,7 @@ import {
 import {
   grouped,
   iosInstallLink,
+  linuxCommands,
   platformOrder,
   platformView,
   type DownloadState,
@@ -64,7 +68,13 @@ const cards: Record<
     icon: IconBrandApple,
     guide: 'ios',
   },
-  linux: { title: 'Linux', requirement: null, icon: IconTerminal2, guide: null },
+  linux: {
+    title: 'Linux',
+    requirement:
+      '使用 systemd 的 Linux：Ubuntu 22.04、Debian 12、Rocky / AlmaLinux 8、Fedora 及以上 · x64 / ARM64',
+    icon: IconTerminal2,
+    guide: 'linux',
+  },
 };
 
 const noop = () => () => {};
@@ -83,9 +93,7 @@ function Missing({ state, platform }: { state: DownloadState; platform: Platform
   const text =
     state.status === 'unavailable'
       ? '下载信息暂时无法获取，请稍后刷新。'
-      : platform === 'linux'
-        ? 'Linux 版本即将推出，敬请期待。'
-        : `${cards[platform].title} 版本暂未发布，请稍后再来。`;
+      : `${cards[platform].title} 版本暂未发布，请稍后再来。`;
   return (
     <Alert
       mt="lg"
@@ -96,6 +104,64 @@ function Missing({ state, platform }: { state: DownloadState; platform: Platform
     >
       {text}
     </Alert>
+  );
+}
+
+// Servers have no browser: each published Linux file as commands to copy (handoff_linux.md 9.4).
+// They name this site's own download path, which always leads to the current version; the
+// SHA-256 check runs before the install. Before hydration the origin is unknown, so nothing shows.
+function LinuxCommands({ state }: { state: DownloadState }) {
+  const origin = useOrigin();
+  const commands = origin ? linuxCommands(state.entries, origin) : [];
+  if (!commands.length) return null;
+  return (
+    <Stack gap="sm" data-testid="linux-commands">
+      <Text size="sm" fw={600}>
+        服务器上用命令下载安装
+      </Text>
+      <Text size="sm" c="dimmed">
+        复制对应系统的命令，在服务器的终端里逐行运行：先下载，再核对 SHA-256（显示“成功”或
+        “OK”才继续），最后安装。服务器不需要桌面组件，命令已去掉推荐的图形库和字体。
+      </Text>
+      {commands.map((c) => {
+        const text = c.lines.join('\n');
+        return (
+          <div key={c.key} data-testid="linux-command" data-file={c.key}>
+            <Group justify="space-between" gap="xs" wrap="nowrap">
+              <Text size="sm" style={{ minWidth: 0 }}>
+                {c.title}
+              </Text>
+              <CopyButton value={text}>
+                {({ copied, copy }) => (
+                  <Button
+                    size="compact-sm"
+                    variant="subtle"
+                    style={{ flexShrink: 0 }}
+                    onClick={copy}
+                    leftSection={copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
+                  >
+                    {copied ? '已复制' : '复制命令'}
+                  </Button>
+                )}
+              </CopyButton>
+            </Group>
+            {/* Short words (a command, a flag, "sha256sum -c") never break inside; the long ones
+                (the hash, the address, a file name) wrap anywhere so a phone needs no scrolling. */}
+            <Code block style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              {text.split(/(sha256sum -c|\s+)/).map((word, i) =>
+                word.length > 24 || /^\s*$/.test(word) ? (
+                  word
+                ) : (
+                  <span key={i} style={{ whiteSpace: 'nowrap' }}>
+                    {word}
+                  </span>
+                ),
+              )}
+            </Code>
+          </div>
+        );
+      })}
+    </Stack>
   );
 }
 
@@ -188,17 +254,26 @@ function PlatformCard({ state, view }: { state: DownloadState; view: PlatformVie
               <Text size="sm" fw={600}>
                 {f.title}
               </Text>
-              <Code block style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              {/* break-word: lines wrap at spaces, so "sha256sum -c" stays whole; only the hash breaks. */}
+              <Code
+                block
+                style={{ whiteSpace: 'pre-wrap', overflowWrap: 'break-word', minWidth: 0 }}
+              >
                 {grouped(f.sha256)}
               </Code>
             </div>
           ))}
+          {view.platform === 'linux' ? <LinuxCommands state={state} /> : null}
           {view.certSha256 ? (
             <div>
               <Text size="sm" fw={600}>
                 签名证书 SHA-256（每个版本都相同；不同即不是官方安装包）
               </Text>
-              <Code block style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              {/* break-word: lines wrap at spaces, so "sha256sum -c" stays whole; only the hash breaks. */}
+              <Code
+                block
+                style={{ whiteSpace: 'pre-wrap', overflowWrap: 'break-word', minWidth: 0 }}
+              >
                 {grouped(view.certSha256)}
               </Code>
             </div>
@@ -330,6 +405,31 @@ export function DownloadView({ state }: { state: DownloadState }) {
           <List.Item>
             若 VPN 在后台因额度或套餐到期断开，会以通知提醒；请在“设置 → 通知”中保持 AsterLink
             的通知开启。
+          </List.Item>
+        </HowTo>
+
+        <HowTo title="Linux 安装、升级与卸载" guide="linux">
+          <List.Item>
+            桌面：Ubuntu、Debian 下载 deb 包，Rocky、AlmaLinux、Fedora、openSUSE 下载 rpm
+            包，用系统的软件安装工具或
+            <Code>sudo apt install ./文件名.deb</Code>、<Code>sudo dnf install ./文件名.rpm</Code>
+            安装，然后从应用菜单打开 AsterLink。其他使用 systemd 的发行版下载压缩包，解压后运行
+            <Code>sudo ./install.sh</Code>。
+          </List.Item>
+          <List.Item>
+            服务器：用上方 Linux 卡片里的命令下载、核对并安装，然后用 <Code>asterlink login</Code>{' '}
+            登录、<Code>asterlink connect</Code> 连接。通过 SSH 使用的非 root 用户，需要先运行{' '}
+            <Code>sudo usermod -aG asterlink 用户名</Code> 并重新登录。
+          </List.Item>
+          <List.Item>
+            升级：用同样的方式安装新版本即可，记住的账号会保留；打开着的 AsterLink
+            窗口会提示重新打开。
+          </List.Item>
+          <List.Item>
+            卸载：<Code>sudo apt remove asterlink</Code>（<Code>purge</Code> 同时删除本机数据）或{' '}
+            <Code>sudo dnf remove asterlink</Code>
+            ；压缩包安装的运行 <Code>sudo /usr/libexec/asterlink/uninstall.sh</Code>
+            。卸载后网络恢复到安装前的样子。
           </List.Item>
         </HowTo>
       </Stack>

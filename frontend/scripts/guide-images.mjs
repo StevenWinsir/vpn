@@ -2,7 +2,7 @@
 // (handoff_guide.md 7.2). Development only, like brand:apps: the results are committed and CI never
 // runs this; scripts/guide.test.mjs checks them against the manifest.
 //
-//   npm run guide:images -- --macos <dir> --windows <dir> --android <dir> --ios <dir> --manual <dir>
+//   npm run guide:images -- --macos <dir> --windows <dir> --android <dir> --ios <dir> --linux <dir> --manual <dir>
 //
 // Each directory is one suite's output (any subset may be given; the other platforms keep their
 // current entries):
@@ -10,6 +10,8 @@
 //   windows  the unpacked windows-ui-preview CI artifact scripts/test-native-windows.py --suite ui
 //   android  artifacts/native-android/ui                scripts/test-native-android.py --suite ui (guide-*.png)
 //   ios      artifacts/native-ios/ui/screenshots        scripts/test-native-ios.py --suite ui
+//   linux    the unpacked linux-gui CI artifact's       scripts/test-native-linux.py --suite gui
+//            gui/preview folder (handoff_linux.md 9.4)  (AsterLink --preview, headless)
 //   manual   a folder of real-device system pictures    hand-taken (docs/user-guide.md section 5)
 //
 // A manual pick carries "manual": { "device", "system" } (what it was taken on); its pictures are
@@ -40,7 +42,7 @@ const manifestPath = join(frontend, 'src/lib/guide-images.ts');
 const picks = JSON.parse(readFileSync(join(frontend, 'guide-shots.json'), 'utf8'));
 
 export const QUALITY = 0.82;
-const platforms = ['windows', 'macos', 'android', 'ios'];
+const platforms = ['windows', 'macos', 'android', 'ios', 'linux'];
 const argNames = [...platforms, 'manual'];
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
@@ -84,11 +86,13 @@ function parseArgs(argv) {
     dirs[name] = argv[++i];
   }
   if (!Object.keys(dirs).length)
-    throw new Error('give at least one of --windows --macos --android --ios --manual <dir>');
+    throw new Error(
+      'give at least one of --windows --macos --android --ios --linux --manual <dir>',
+    );
   return dirs;
 }
 
-// The scene texts of a suite that writes them (macOS, Windows): { scene: [text, …] }.
+// The scene texts of a suite that writes them (macOS, Windows, Linux): { scene: [text, …] }.
 function sceneTexts(dir) {
   const file = join(dir, 'texts.json');
   return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
@@ -151,7 +155,7 @@ export type GuideImage = {
   /** The widest the page shows it, in CSS pixels (the zoom shows it larger). */
   display: number;
   device: 'phone' | 'desktop' | 'menubar';
-  platform: 'windows' | 'macos' | 'android' | 'ios';
+  platform: 'windows' | 'macos' | 'android' | 'ios' | 'linux';
   scene: string;
   /** Only a hand-taken system picture: the device and system it was taken on. */
   capture?: { device: string; system: string };

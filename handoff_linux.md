@@ -382,7 +382,7 @@
 
 ### 9.4 网站与下载（第 8 轮）
 
-- `/download` 的 Linux 卡片改为可下载，系统要求取自第 3 节。服务器用户需要的“复制下载命令”使用稳定地址 `/api/v1/downloads/linux/<arch>/<format>`（重定向到当前版本）。**不提供“curl 管道到 bash”的一键脚本。**
+- `/download` 的 Linux 卡片改为可下载，系统要求取自第 3 节。服务器用户需要的“复制下载命令”使用稳定地址 `/download/get/linux/<arch>/<format>`（网站自己的跳转地址，重定向到当前版本；第 8 轮改，原计划的 `/api/v1/downloads/...` 经过网站的 `/api/v1` 代理，代理按设计拒绝上游跳转，命令行下载不到文件）。命令行请求（不要 HTML、不是页面导航）遇到未上架或不存在的条目时得到 404 和一行中文说明，浏览器仍跳回 `/download#linux`。每条命令是下载、`sha256sum -c` 校验、安装三步。**不提供“curl 管道到 bash”的一键脚本。**
 - 新增 `/guide/linux`（沿用 guide 按平台拆分的结构和 JSON-LD 规则），分为“桌面”和“服务器”两部分，包括：安装、登录、选线、连接、记住凭据和自动连接、防火墙与 Docker 说明、卸载、常见问题（SSH、云内网 DNS、无托盘）。
 - 首页继续不放 Linux（D14 不变）；SEO 文案和站点地图随指南页更新。
 
@@ -560,6 +560,8 @@
 - U-81：以后有机器时执行 13.1 的 R-01 至 R-10。在此之前，Linux 版是否对外发布由用户决定。
 - U-82：提供 rpm 签名用的 GPG 密钥（由用户保管），并确认网站公钥的发布位置。没有提供时，第 5 轮用 CI 临时生成的测试密钥验证签名流程，正式包记为 BLOCKED。
 - U-83：正式发布前，在下载后台录入 Linux 各个包并发布，然后检查网站下载。
+- U-84：（第 8 轮新增）部署本轮网站后，用电脑和手机浏览器过目 `/download#linux` 与 `/guide/linux`：未上架时 Linux 卡片显示“Linux 版本暂未发布，请稍后再来。”；上架后按钮、SHA-256 和“服务器上用命令下载安装”的命令完整显示、可复制；教程的截图是设计预览画出的示意图。
+- U-85：（第 8 轮新增）审阅 Linux 教程和下载页 Linux 部分的对外文字，特别是：rpm 卸载会一并删除记住的账号、Docker 与防火墙的说明、六条常见问题；有机器后按教程实际走一遍（并入 R-07）。
 
 ---
 
@@ -827,3 +829,27 @@
 - **下一轮注意事项**：
   - 第 8 轮：桌面阶段已经覆盖了 deb、rpm 的安装、升级、卸载与窗口，可直接复用；`package_suite.DESKTOP_SETUP` 的“预先下载推荐依赖、移除中文字体”只服务测试，不要带进正式文档的安装步骤。
   - CI 的 package 任务现在含两次 GUI 发布，约 12 分钟出包；package-matrix 的上限为 70 分钟。
+
+### 第 8 轮记录（2026-12-03）
+
+- **分支和 PR**：`worktree-linux-round8-release`（worktree `.claude/worktrees/linux-round8`，基于 main `002d6dd`），PR 与 CI 证据见本条末尾“CI 证据”。
+- **做了什么**：
+  - 下载页（9.4）：Linux 卡片的系统要求“使用 systemd 的 Linux：Ubuntu 22.04、Debian 12、Rocky / AlmaLinux 8、Fedora 及以上 · x64 / ARM64”，上架后按“架构 + 格式”显示按钮与 SHA-256；按钮下方新增“服务器上用命令下载安装”：每个上架且带 SHA-256 的 deb、rpm、tar.gz 一条命令（`curl -fL -o <文件名> '<本站>/download/get/linux/<架构>/<格式>'`、`echo '<SHA-256>  <文件名>' | sha256sum -c`、安装），可一键复制；deb 用 `apt install --no-install-recommends`，rpm 用 `dnf install --setopt=install_weak_deps=False`（服务器不装桌面组件，与 L5-03 一致），tar.gz 解压后 `sudo ./<文件夹>/install.sh`。命令由条目生成，换版本自动更新；站点地址取自浏览器当前页面。不提供管道到 shell 的一键脚本。未上架时与其他平台一样显示“Linux 版本暂未发布，请稍后再来。”（原来的“即将推出”专用文案去掉）。新增“Linux 安装、升级与卸载”说明卡片。
+  - 稳定下载地址：网站的 `/download/get/{平台}/{架构}/{格式}` 对命令行请求（不要 HTML、不是页面导航）在条目不存在、未上架或后端不可达时返回 404 与一行中文说明，不再把下载页 HTML 当安装包存下；浏览器仍按 D5 跳回下载页。对所有平台生效，浏览器行为不变。
+  - 教程 `/guide/linux`（9.4）：适用系统、下载安装（桌面、服务器命令、不装桌面组件、压缩包、确认后台服务）、使用权限（桌面会话、SSH 用户组、“当前用户无权使用”）、登录、选线、连接、套餐与用量、后台与托盘、服务器：记住账号与开机自动连接、服务器：SSH、防火墙与 Docker、升级与卸载；常见问题 6 条（SSH 会不会断、云内网域名、看不到托盘、另一位用户正在使用、其他网络加速工具、UDP 服务）。命令以等宽代码显示，只用客户端实有的子命令（`test:guide` 检查）。12 张截图取自第 7 轮 main CI 的 `linux-gui` 预览（运行 47132122598），编号框按 1000×680 预览定位。总览页、平台切换、教程目录、侧栏、站点地图、页面标题与描述、面包屑结构化数据随之加入 Linux；`?platform=linux` 永久跳转到 `/guide/linux`；访客系统为 Linux（非 Chrome OS）时总览推荐 Linux。首页不放 Linux（D14 不变）。
+  - 测试：`test:guide`（五个平台、Linux 词汇与命令白名单、不得出现 curl 管道）、`test:downloads`（命令生成、页面/命令行请求的判断、404 响应）、`test:seo`（站点地图与 Linux 的 SoftwareApplication）；浏览器用例新增 `linux-release.spec.ts`（见 L8-01、L8-03），`download.spec`、`guide.spec`、`seo.spec` 加入 Linux；后端验收夹具新增 `linux` 下载集（第 7 轮真实大小的五个包，arm64 rpm 未上架）。
+  - 发布演练（`test-release-rehearsal.py`）：在当前二进制上架 Linux x64 的 deb、rpm、tar.gz，公开列表与 302 正确；回滚到 dbe75ca 时没有下载路由（404）、`client_downloads` 逐字节不变；重新升级后三条跳转恢复。平台 `linux` 的客户端登录并读取线路在当前、dbe75ca、重新升级后三个二进制上各一次，每次记录一个 linux 会话。
+  - 文档：README 新增“Linux 客户端”一节；`docs/linux-release.md` 新增第 9 节“上架到网站”；`docs/client-downloads.md`（Linux 录入单、命令行 404、Linux 卡片与教程、系统要求同步点）；`docs/user-guide.md`（五个平台、行内命令写法、Linux 素材来源、插入章节规则）；`docs/deployment.md` 教程图片长缓存的 Nginx 正则加入 `linux`；`docs/seo-operations.md` 关键词表。
+  - main CI 的 Linux 桌面阶段在 #130 合并后两处偶发失败（运行 47132122598）：Fedora 上 L7-02 关窗后 3 秒内窗口未隐藏、通知未到；Ubuntu 24.04 上 L7-05 按下“重新打开”后旧进程退出太快，应答丢失被判失败。两处都在测试侧：关窗改为按 X 几何面积选最大的可见窗口，隐藏与通知分别等到 15 秒、10 秒；L7-05 只要求按钮被找到并按下，再以新进程 PID 不同于旧进程、被升级后的守护进程接纳为准。产品代码未改。
+- **验收**：
+  - L8-01：本地（macOS，系统 Chrome）lint、typecheck、`next build`（浏览器用例脚本出的生产构建）、12 组 Node 单测通过（`test:api-proxy` 需要 Playwright 自带浏览器，本机未安装，交给 CI）；浏览器用例 `linux-release`、`download`、`guide`、`seo` 共 49 个通过，375 px 宽下命令不横向滚动、复制按钮完整；结构化数据：`/download` 在 linux 下载集下为 Android 与 Linux 两条 SoftwareApplication（Linux 1.0.0，不含地址），`/guide/linux` 的面包屑为 首页 › 使用教程 › Linux。CI 结果见末尾。
+  - L8-02：完整回归由本 PR 的全部工作流承担（Core 全平台、四个现有平台、Linux 全部套件），结果见末尾。
+  - L8-03 PASS（本地，`linux-release.spec.ts` 第 2 个用例）：随机 3 MiB 文件由打包脚本同一个写录入单的函数（`scripts/download_entry.py`）生成录入单 → 管理员在后台“客户端下载”按录入单填写并上架 → `/download` 显示同一 SHA-256 与命令 → 以 curl 的方式请求 `/download/get/linux/x64/deb` 得到 302，跟随后下载到的文件 SHA-256 与页面一致、大小一致 → 下架后同一命令得到 404，浏览器跳回 `/download#linux`。真实 CDN 与真实 Linux 上运行复制的命令 BLOCKED（无实机），补测 R-07、U-83。
+  - L8-04 PASS：教程与下载页的每条说法逐条对照了命令行帮助（login/status/nodes/use/connect/disconnect/refresh/logout/autoconnect/diagnose/version）、守护进程与命令行的中文提示（凭据失效、另一位用户、其他加速工具）、GUI 文案与预览 `texts.json`、包的安装与卸载行为（rpm 卸载清数据、deb remove 保留、tar 的 `--purge`）、第 5 轮矩阵的发行版；文档里的命令（README 的 `--suite foundation --suite core`、打包参数）都在脚本的参数表里。
+- **偏离计划的地方**（正文已改）：
+  - 9.4 的稳定下载地址从 `/api/v1/downloads/linux/<arch>/<format>` 改为网站的 `/download/get/linux/<arch>/<format>`，并让它对命令行请求返回 404（原因见 9.4）。
+  - 教程的章节名“适用系统”“第二步 使用权限”与其他平台的“适用设备”“第二步 首次授权”不同，并在“后台运行”与“升级与卸载”之间插入两个“服务器：”章节；教程数据结构允许平台自有章节（`requiredSections` 仍按顺序全部出现）。
+  - rpm 公钥不放到网站上（U-82 尚未提供正式密钥）；教程不要求导入公钥，用户靠 https 与 SHA-256 核对，与 deb 相同。
+- **CI 时长余量**（main 上最近一次完整运行）：VPN CI 的浏览器任务 16.1 分钟 / 上限 25（本轮增加约 30 秒），发布演练 7.6 / 30；Linux 的打包 14.2 / 65、桌面 5.7 / 60、soak 14.2 / 50、发行版矩阵单任务 4.5–7.3 / 70。余量足够，未改上限。
+- **没有新增 `.env` 参数**；后端只改测试夹具，不需要迁移。
+- **下一步（用户）**：U-81 真机补测 R-01 至 R-10；U-82 正式 rpm 密钥；U-83 上架；U-84 过目网站；U-85 审阅文字。

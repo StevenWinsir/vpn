@@ -28,8 +28,8 @@ import { manualProblems } from './guide-images.mjs';
 
 const desktop = ['windows', 'macos'];
 
-test('four platforms, each with every required section in order', () => {
-  assert.deepEqual(platformIds, ['windows', 'macos', 'android', 'ios']);
+test('five platforms, each with every required section in order', () => {
+  assert.deepEqual(platformIds, ['windows', 'macos', 'android', 'ios', 'linux']);
   for (const id of platformIds) {
     const ids = platforms[id].sections.map((section) => section.id);
     assert.deepEqual(
@@ -64,14 +64,16 @@ test('download availability follows the published entries, the desktop included'
     macos: null,
     android: { version: '1.2.3' },
     ios: null,
+    linux: { version: '1.0.0' },
   };
+  assert.equal(downloadAvailable('linux', downloads), true);
   assert.equal(downloadAvailable('android', downloads), true);
   assert.equal(downloadAvailable('ios', downloads), false);
   assert.equal(downloadAvailable('windows', downloads), true);
   assert.equal(downloadAvailable('macos', downloads), false);
 });
 
-test('inline text: emphasis and links parse, and every link stays on the site', () => {
+test('inline text: emphasis, commands and links parse, and every link stays on the site', () => {
   assert.deepEqual(parseInline('a **b** [c](/plans) d'), [
     { type: 'text', text: 'a ' },
     { type: 'strong', text: 'b' },
@@ -79,6 +81,19 @@ test('inline text: emphasis and links parse, and every link stays on the site', 
     { type: 'link', text: 'c', href: '/plans' },
     { type: 'text', text: ' d' },
   ]);
+  assert.deepEqual(parseInline('运行 `asterlink login --remember` 登录'), [
+    { type: 'text', text: '运行 ' },
+    { type: 'code', text: 'asterlink login --remember' },
+    { type: 'text', text: ' 登录' },
+  ]);
+  // Every mark is understood: nothing shows as a raw backtick, bracket or star.
+  for (const id of platformIds)
+    for (const text of guideTexts(id))
+      for (const part of parseInline(text))
+        if (part.type !== 'code') assert.doesNotMatch(part.text, /`|\*\*|\]\(/, `${id}: ${text}`);
+  // Commands are a Linux matter; the other guides name buttons, not commands.
+  for (const id of ['windows', 'macos', 'android', 'ios'])
+    for (const text of guideTexts(id)) assert.ok(!text.includes('`'), `${id}: ${text}`);
   const links = [];
   for (const id of platformIds)
     for (const text of guideTexts(id))
@@ -105,6 +120,66 @@ test('the desktop guides use the clients’ own words, not the hidden technical 
     for (const text of guideTexts(id)) assert.ok(!text.includes('开发版'), `${id}: ${text}`);
 });
 
+test('the Linux guide: desktop and server halves, the command line’s own commands, its words', () => {
+  const texts = guideTexts('linux');
+  // The client's hidden words stay hidden; DNS, ports and the firewall may be named, as the
+  // command line's own diagnosis names them (handoff_linux.md 9.4).
+  // (The device file /dev/net/tun is a path the system check names, not a word of ours.)
+  for (const text of texts)
+    for (const word of ['VPN', '内核', '协议', 'TUN', 'Mihomo', 'Clash', '引擎'])
+      assert.ok(
+        !text.replaceAll('/dev/net/tun', '').toUpperCase().includes(word.toUpperCase()),
+        `linux: ${text}`,
+      );
+  const ids = platforms.linux.sections.map((s) => s.id);
+  for (const extra of ['unattended', 'server-network']) assert.ok(ids.includes(extra), extra);
+  const steps = platforms.linux.sections.flatMap((s) => s.steps.map((step) => step.title));
+  assert.ok(
+    steps.some((t) => t.startsWith('桌面：')) && steps.some((t) => t.startsWith('服务器：')),
+  );
+  // Every command is one the packages install, with a subcommand the command line knows (its
+  // help text, native/core/internal/linuxcli/cli.go), and never a password on the command line.
+  const known = [
+    'login',
+    'status',
+    'nodes',
+    'use',
+    'connect',
+    'disconnect',
+    'refresh',
+    'logout',
+    'autoconnect',
+    'diagnose',
+    'version',
+    'help',
+  ];
+  const commands = texts.flatMap((text) =>
+    parseInline(text)
+      .filter((part) => part.type === 'code')
+      .map((part) => part.text),
+  );
+  assert.ok(commands.length >= 15, `${commands.length} commands`);
+  for (const command of commands) {
+    const words = command.split(/\s+/);
+    if (words[0] === 'asterlink') assert.ok(known.includes(words[1]), command);
+    assert.doesNotMatch(command, /--password(?!-stdin)|\|\s*(sudo\s+)?(ba)?sh\b|curl/, command);
+  }
+  for (const needed of [
+    'asterlink login',
+    'asterlink connect',
+    'asterlink login --remember',
+    'asterlink autoconnect on',
+    'asterlink diagnose',
+  ])
+    assert.ok(
+      commands.some((c) => c.startsWith(needed)),
+      needed,
+    );
+  // The server FAQ the plan names: SSH, the cloud's internal names, no tray.
+  const faq = platforms.linux.faq.map((item) => item.q).join('\n');
+  for (const topic of ['SSH', '内网域名', '托盘']) assert.ok(faq.includes(topic), topic);
+});
+
 test('no address or e-mail of ours is written into a guide', () => {
   for (const id of platformIds)
     for (const text of guideTexts(id)) {
@@ -126,18 +201,27 @@ test('the device decides the recommendation; old ?platform= addresses find their
   assert.equal(detectPlatform(android), 'android');
   assert.equal(detectPlatform(mac), 'macos');
   assert.equal(detectPlatform(windows), 'windows');
-  assert.equal(detectPlatform('Mozilla/5.0 (X11; Linux x86_64)'), 'windows');
+  assert.equal(detectPlatform('Mozilla/5.0 (X11; Linux x86_64)'), 'linux');
+  assert.equal(
+    detectPlatform(
+      'Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0',
+    ),
+    'linux',
+  );
+  assert.equal(detectPlatform('Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) Chrome/126.0'), 'windows');
   assert.equal(detectPlatform(''), 'windows');
   assert.deepEqual(platformIds.map(guidePath), [
     '/guide/windows',
     '/guide/macos',
     '/guide/android',
     '/guide/ios',
+    '/guide/linux',
   ]);
   assert.equal(legacyGuideTarget('macos'), '/guide/macos');
+  assert.equal(legacyGuideTarget('linux'), '/guide/linux');
   assert.equal(legacyGuideTarget(['ios', 'android']), '/guide/ios');
   // Unknown, differently written or empty values go to the overview.
-  for (const value of ['IOS', 'linux', '', ['xyz']])
+  for (const value of ['IOS', 'Linux', '', ['xyz']])
     assert.equal(legacyGuideTarget(value), '/guide');
   assert.equal(legacyGuideTarget(undefined), null);
 });
@@ -188,7 +272,7 @@ test('every picture of the pick list is in the manifest, and every step picture 
     assert.equal(entry.alt, pick.alt, pick.key);
     assert.ok(entry.alt.trim().length >= 8, `${pick.key}: alt text describes the picture`);
     assert.deepEqual(bannedIn(entry.alt), [], `${pick.key}: ${entry.alt}`);
-    if (pick.platform === 'windows' || pick.platform === 'macos')
+    if (['windows', 'macos', 'linux'].includes(pick.platform))
       assert.ok(!/VPN|内核|协议/i.test(entry.alt), `${pick.key}: ${entry.alt}`);
     assert.match(entry.sourceSha256, /^[0-9a-f]{64}$/, `${pick.key}: source hash recorded`);
     assert.ok(entry.file.startsWith(`/guide/${pick.platform}/`), pick.key);
@@ -260,7 +344,7 @@ test('highlights sit inside their picture and the step text names exactly their 
   assert.ok(marks >= 20, `${marks} highlights in all`);
 });
 
-test('the four platforms all have pictures, and each one leads off its app steps with one', () => {
+test('the five platforms all have pictures, and each one leads off its app steps with one', () => {
   for (const id of platformIds) {
     const shots = steps.filter((entry) => entry.id === id && entry.step.shot);
     assert.ok(shots.length >= 6, `${id}: ${shots.length} pictures`);

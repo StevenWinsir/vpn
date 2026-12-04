@@ -11,6 +11,7 @@
    - Windows：`scripts/package-native-windows.py --installer`，`<release-dir>-private/`。
    - macOS：`scripts/package-native-macos.py`，`release-private/`。
    - iOS：`scripts/package-native-ios.py` 产出的是**未签名** IPA，不能上架；用 `scripts/ios/resign-ipa.py` 签名后，以它在签名文件旁写出的 `download-entry.txt` 为准。网页安装需要的 `manifest.plist` 由网站生成，不用上传。
+   - Linux：`scripts/package-native-linux.py`，`artifacts/native-linux/release-private/`，每个架构的 `.deb`、`.rpm`、`.tar.gz` 各一块（详见 [linux-release.md](linux-release.md) 第 6 节）。
    - 录入单是内部资料，`release_scrub` 把它列为“只能在 private 目录”的文件；不要放进公开目录或随安装包分发。
 2. 把安装包上传到公网 https 地址（CDN、对象存储或 Nginx 静态目录），在浏览器里确认可以下载。Android 的 `.apk` 需要 `Content-Type: application/vnd.android.package-archive`。
 3. 打开 **管理后台 → 客户端下载**，在对应平台点“添加”（已有条目就点“编辑”），按录入单填写，把第 2 步的地址填进“下载地址”。新条目默认不上架。
@@ -39,7 +40,8 @@
 
 - 公开列表 `GET /api/v1/downloads` 不含地址和 id；网站只按白名单逐字段复制，后端以后多返回字段也不会到浏览器（D4）。
 - 按钮指向本站的跳转路径 `/download/get/{平台}/{架构}/{格式}`，例如 `/download/get/android/arm64-v8a/apk`。网站在服务端向后端的跳转接口取得地址，按 D7 再校验一次，然后 302 到文件；响应带 `Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Robots-Tag: noindex`。
-- 条目不存在、已下架、后端不可达时，跳回 `/download#{平台}`，不报错（D5）。这些路径可以直接发给用户，换版本后仍然有效。
+- 条目不存在、已下架、后端不可达时，浏览器打开会跳回 `/download#{平台}`，不报错（D5）。这些路径可以直接发给用户，换版本后仍然有效。
+- 命令行下载（`curl`、`wget` 等，请求头里既没有 `Accept: text/html`，也没有 `Sec-Fetch-Mode: navigate` / `Sec-Fetch-Dest: document`）遇到同样的情况时得到 **404** 和一行中文说明，而不是下载页的 HTML，避免把网页存成安装包（handoff_linux.md 第 8 轮）。Linux 卡片上的服务器命令就是用这个地址下载，例如 `/download/get/linux/x64/deb`。
 - iPhone 网页安装：按钮是 `itms-services` 链接，只引用本站的 `/download/get/ios/arm64/ipa/manifest.plist`。清单由网站根据条目里的地址、Bundle ID 和版本号生成；链接里的站点地址取自浏览器当前打开的页面，不信任服务端收到的 Host 头。
 - 真实地址并不保密：浏览器的下载记录里能看到最终地址。需要防盗链时在 CDN 侧做签名地址，不在本功能范围内。
 
@@ -57,5 +59,7 @@
 ## 5. 需要同步修改的文案
 
 - 使用教程里的设备说明仍写着“Windows 仅支持 x64”“暂不支持 Intel 芯片的 Mac”。**以后在后台上架 Windows arm64 或 Intel/通用版 Mac 时，必须同时修改 `frontend/src/lib/guides.ts` 中对应的“适用设备”文案**，否则教程与下载页矛盾。
-- 下载页的系统要求（Windows 10 2004 及以上、macOS 15 及以上、Android 8.0 及以上、iOS 17 及以上）是前端固定文案（D8），客户端最低系统版本变化时一起改 `frontend/src/components/download-view.tsx`。
-- Linux 没有上架条目时显示“Linux 版本即将推出，敬请期待”；上架后自动显示按钮，网站不需要改。Linux 暂时没有“安装、升级与卸载”卡片和使用教程。
+- 下载页的系统要求（Windows 10 2004 及以上、macOS 15 及以上、Android 8.0 及以上、iOS 17 及以上、使用 systemd 的 Linux：Ubuntu 22.04、Debian 12、Rocky / AlmaLinux 8、Fedora 及以上）是前端固定文案（D8），客户端最低系统版本变化时一起改 `frontend/src/components/download-view.tsx`。Linux 支持的发行版变化时还要同步改 `frontend/src/lib/downloads.ts` 的 `linuxSystems` 和教程 `guides.ts` 里 Linux 的“适用系统”。
+- Linux 没有上架条目时和其他平台一样显示“Linux 版本暂未发布，请稍后再来。”；上架后自动显示按钮，网站不需要改。
+- Linux 卡片在按钮下方另有**服务器下载命令**（每个上架且带 SHA-256 的 `.deb`、`.rpm`、`.tar.gz` 各一条：`curl` 下载 → `sha256sum -c` 校验 → 安装，可一键复制），命令由条目自动生成（`downloads.ts` 的 `linuxCommands`），换版本后自动更新。命令里的站点地址取自浏览器当前打开的页面。不提供 `curl … | bash` 一行安装。
+- Linux 也有“安装、升级与卸载”说明卡片（桌面与服务器两种安装、升级、卸载与 rpm 卸载会清除数据的提示）和使用教程 `/guide/linux`。

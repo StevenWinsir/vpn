@@ -223,6 +223,46 @@ export function platformView(entries: PublicDownload[], platform: PlatformId): P
   };
 }
 
+/** One published Linux file as commands a server user copies (handoff_linux.md 9.4). */
+export type LinuxCommand = { key: string; title: string; file: string; lines: string[] };
+
+const linuxSystems: Record<string, string> = {
+  deb: 'Ubuntu、Debian',
+  rpm: 'Rocky、AlmaLinux、Fedora',
+  'tar.gz': '其他使用 systemd 的发行版',
+};
+
+/**
+ * Download, check and install commands for every published Linux file. The address is this site's
+ * own stable download path (it always leads to the current version), never the file's; origin is
+ * the page's address as the browser sees it. The SHA-256 check comes before any install, and no
+ * command pipes a download into a shell. Servers install without the desktop's recommended
+ * packages; the desktop uses the buttons and the package manager's defaults.
+ */
+export function linuxCommands(entries: PublicDownload[], origin: string): LinuxCommand[] {
+  return entries
+    .filter((e) => e.platform === 'linux' && e.sha256 && e.format in linuxSystems)
+    .map((e) => {
+      const file = `AsterLink-${e.version}-linux-${e.arch}.${e.format}`;
+      const install =
+        e.format === 'deb'
+          ? [`sudo apt install --no-install-recommends ./${file}`]
+          : e.format === 'rpm'
+            ? [`sudo dnf install --setopt=install_weak_deps=False ./${file}`]
+            : [`tar -xzf ${file}`, `sudo ./${file.slice(0, -'.tar.gz'.length)}/install.sh`];
+      return {
+        key: `${e.arch}/${e.format}`,
+        title: `${label(archLabels, e.arch)} · ${label(formatLabels, e.format)}（${linuxSystems[e.format]}）`,
+        file,
+        lines: [
+          `curl -fL -o ${file} '${origin}${downloadPath(e)}'`,
+          `echo '${e.sha256}  ${file}' | sha256sum -c`,
+          ...install,
+        ],
+      };
+    });
+}
+
 /** The home page's card for a platform (D14). */
 export function homeStatus(
   state: DownloadState,
