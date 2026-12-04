@@ -841,6 +841,12 @@ class Run(ds.Run):
                 # Hiding and the notification follow the close asynchronously: wait for them (up to 15 s) rather than a
                 # fixed 3 s, which a loaded runner can outlast.
                 hidden = wait_for(lambda: not s.call('text', id='Email').get('found'), 15)
+                if not hidden:
+                    # On Fedora the window manager stand-in's WM_DELETE_WINDOW was once neither hidden nor exited after
+                    # 15 s (PR #131 run 47278817970): the app's Closing never ran, so the message did not arrive. Press
+                    # the close button again, as a user would; the detail says how many presses it took.
+                    closed = dict(s.call('close'), presses=2)
+                    hidden = wait_for(lambda: not s.call('text', id='Email').get('found'), 15)
                 wait_for(lambda: len(s.call('notifications').get('notifications', [])) >= 1, 10)
                 alive = s.call('alive').get('alive')
                 notes = s.call('notifications').get('notifications', [])
