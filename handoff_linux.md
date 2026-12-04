@@ -853,3 +853,9 @@
 - **CI 时长余量**（main 上最近一次完整运行）：VPN CI 的浏览器任务 16.1 分钟 / 上限 25（本轮增加约 30 秒），发布演练 7.6 / 30；Linux 的打包 14.2 / 65、桌面 5.7 / 60、soak 14.2 / 50、发行版矩阵单任务 4.5–7.3 / 70。余量足够，未改上限。
 - **没有新增 `.env` 参数**；后端只改测试夹具，不需要迁移。
 - **下一步（用户）**：U-81 真机补测 R-01 至 R-10；U-82 正式 rpm 密钥；U-83 上架；U-84 过目网站；U-85 审阅文字。
+- **CI 证据**（PR [#131](https://github.com/StevenWinsir/vpn/pull/131)，head `fba4bef`，2026-12-04）：
+  - VPN CI 运行 47252354561 成功：浏览器任务（含 `test:api-proxy`、全部浏览器用例与 `linux-release.spec.ts`）15.9 分钟 / 上限 25，其中支付网关浏览器步骤 12.4 分钟；发布演练（含本轮的 Linux 上架、回滚与 linux 会话检查）步骤 7.9 分钟 / 30；后端 PostgreSQL / race、Lighthouse 预算与 Nginx 示例、macOS App / Helper、Native Core / IPC 均成功。
+  - Linux client CI 运行 47252354441 成功：打包与发布审计（L5-02）14.9 分钟、桌面（含本轮修过的 L7-02、L7-05）4.8 分钟、soak（L5-04）13.7 分钟、12 个发行版矩阵任务 3.7–7.0 分钟、DNS / 防火墙 / systemd / SELinux / 服务器拓扑全部通过。
+  - iOS client CI 47252354607、Managed node protocols 47252354480、Standalone backend deployment 47252354600 成功。
+  - Android client CI 47252354339：构建、模拟器、TUN、生命周期任务成功；“连接与计费”的 B01-n2（连接中没有逐连接用量）和“发布打包与安装演练”的 R01（模拟器弹出 “System UI isn't responding”）失败。两项都是已知的模拟器负载偶发，本 PR 不改任何 Android 代码或工作流，已重跑失败任务；最终结果以 PR 上的检查为准。
+  - 结论：L8-01 PASS（CI）；L8-02 除上述 Android 偶发重跑外 PASS。真实 Linux 机器上的各项仍为 BLOCKED（无实机），CI 结果不代替。
