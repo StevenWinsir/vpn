@@ -132,7 +132,20 @@ python3 scripts/package-native-linux.py --env-file apps/linux/.env --rpm-signing
 
 然后逐个文件按原权限安装、复制卸载脚本、需要时 `restorecon` 恢复 SELinux 标签，最后以 `configure <旧版本>` 调用同一个 postinstall：再次运行 install.sh 就是升级。
 
-## 9. 待确认与建议
+## 9. 上架到网站
+
+第 8 轮起网站的 Linux 卡片和教程 `/guide/linux` 已经就绪，**不需要改网站代码**，录入后台即可（U-83）：
+
+1. 把公开目录里的包上传到公网 https 地址（与其他平台相同，见 [client-downloads.md](client-downloads.md) 第 1 节）。文件名保持 `AsterLink-<版本>-linux-<x64|arm64>.<deb|rpm|tar.gz>` 不变：网站生成的命令按录入单的文件名保存文件，tar.gz 的解压文件夹名也是它。
+2. 打开 **管理后台 → 客户端下载 → Linux**，按私有目录里 `download-entry.txt` 的六条逐条“添加”：架构、格式、版本号、文件名、SHA-256、文件大小照抄，下载地址填第 1 步的地址，核对后“上架”。只上架其中几条也可以，网站只为上架的条目显示按钮和命令。
+3. 约 30 秒后打开 `/download#linux`：按钮显示架构与大小；按钮下方的“服务器下载命令”每条是 `curl -fL -o <文件名> '<本站>/download/get/linux/<架构>/<格式>'`、`sha256sum -c` 校验和安装命令。在一台能上网的机器上复制一条运行，校验应显示 `OK`。
+4. rpm 用正式密钥签名时（第 5 节 `key`），把私有目录里的 `RPM-GPG-KEY-asterlink.asc` 发布到运营者确定的位置（U-82）。网站目前不放公钥链接，教程也不要求导入公钥：用户靠 https 与 SHA-256 核对（与 deb 相同）。需要 `rpm -K` 验证的用户由客服提供公钥。
+5. 换版本：编辑同一条目，改版本号、文件名、地址、SHA-256 和大小。命令里的地址 `/download/get/linux/...` 不变，旧的复制命令下载到的就是新版本，但校验行里的哈希是旧的，`sha256sum -c` 会失败，用户需要回下载页重新复制（这是有意的：命令总是和它的哈希一起变）。
+6. 下架：关闭“上架”。浏览器打开该地址跳回下载页，命令行下载得到 404 和一行中文说明，不会把网页存成安装包。
+
+网站侧的实现与测试：`frontend/src/lib/downloads.ts`（`linuxCommands`）、`frontend/src/components/download-view.tsx`、`frontend/src/lib/guides.ts`（Linux 教程）、浏览器用例 `frontend/tests/linux-release.spec.ts`（L8-03：用打包脚本的录入单写法生成录入单，后台录入、上架，网站跳转、下载并核对 SHA-256，下架后 404）。
+
+## 10. 待确认与建议
 
 - **维护者联系方式**：包里的维护者只写 `AsterLink`，没有邮箱。deb 规范建议写邮箱；需要时由用户提供一个对外地址后再加。
 - **Rocky / AlmaLinux 10**：已发布，镜像可用。本轮矩阵按计划第 3 节覆盖 8 和 9；建议在第 3 节的支持范围里加入 10，届时矩阵加两行即可。

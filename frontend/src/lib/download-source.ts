@@ -126,6 +126,29 @@ export async function resolveDownload(
   }
 }
 
+/**
+ * Whether a request to a download address comes from a page navigation that can show the download
+ * page (a browser asks for HTML or says it navigates), rather than from a command-line download.
+ */
+export function wantsPage(headers: Headers): boolean {
+  const mode = headers.get('sec-fetch-mode');
+  const dest = headers.get('sec-fetch-dest');
+  if (mode === 'navigate' || dest === 'document') return true;
+  return /\btext\/html\b/i.test(headers.get('accept') ?? '');
+}
+
+/** The answer a command-line download gets for a file that is not published: a plain 404. */
+export function missingDownloadResponse(): Response {
+  return new Response('下载不存在或尚未发布，请打开下载页查看。\n', {
+    status: 404,
+    headers: {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex',
+    },
+  });
+}
+
 /** A redirect the browser can follow, never cached, never indexed, never sending this page as referrer. */
 export function redirectResponse(location: string): Response {
   return new Response(null, {

@@ -18,5 +18,6 @@ export async function guideDownloads(): Promise<GuideDownloads> {
     macos: version('macos'),
     android: version('android'),
     ios: version('ios'),
+    linux: version('linux'),
   };
 }

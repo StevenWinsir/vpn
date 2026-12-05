@@ -13,6 +13,7 @@ export type IndexableRoute =
   | '/guide/macos'
   | '/guide/android'
   | '/guide/ios'
+  | '/guide/linux'
   | '/terms'
   | '/privacy'
   | '/login'
@@ -39,7 +40,7 @@ export const pageCopy: Record<IndexableRoute, PageCopy> = {
   '/guide': {
     title: '使用教程 · AsterLink',
     description:
-      'AsterLink 使用教程：从注册账户、选择套餐，到在 Windows 电脑、Mac、Android 手机和 iPhone 上安装客户端、登录并连接的完整图文步骤，附各平台的常见问题解答。',
+      'AsterLink 使用教程：从注册账户、选择套餐，到在 Windows 电脑、Mac、Android 手机、iPhone 和 Linux 电脑或服务器上安装客户端、登录并连接的完整图文步骤，附各平台的常见问题解答。',
   },
   '/guide/windows': {
     title: 'Windows 客户端使用教程 · AsterLink',
@@ -60,6 +61,11 @@ export const pageCopy: Record<IndexableRoute, PageCopy> = {
     title: 'iPhone 客户端使用教程 · AsterLink',
     description:
       'AsterLink iPhone 客户端图文教程：用 Safari 下载安装、处理“未受信任”提示、首次授权、登录账户、选择线路、一键连接，以及后台运行与通知、升级卸载和常见问题。',
+  },
+  '/guide/linux': {
+    title: 'Linux 客户端使用教程 · AsterLink',
+    description:
+      'AsterLink Linux 客户端教程：桌面与服务器两种用法，deb、rpm 与压缩包安装，命令行登录、选择线路与连接，记住账号与开机自动连接，防火墙与 Docker 说明，以及升级卸载和常见问题。',
   },
   '/terms': {
     title: '服务条款 · AsterLink',

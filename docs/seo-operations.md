@@ -78,7 +78,7 @@
 | 品牌词：AsterLink、AsterLink 官网 | 首页 `/` |
 | 价格、套餐、包月、包年 | `/plans` |
 | 下载、客户端、安装包 | `/download` |
-| 某平台怎么安装、怎么用（如“AsterLink Windows 安装”） | `/guide/windows`、`/guide/macos`、`/guide/android`、`/guide/ios` |
+| 某平台怎么安装、怎么用（如“AsterLink Windows 安装”） | `/guide/windows`、`/guide/macos`、`/guide/android`、`/guide/ios`、`/guide/linux` |
 | 使用教程总览 | `/guide` |
 | 登录、注册（导航型搜索） | `/login`、`/register`（可收录，不进 sitemap） |
 | 条款、隐私 | `/terms`、`/privacy` |

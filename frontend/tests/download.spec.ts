@@ -84,8 +84,10 @@ test('five platforms in order, several architectures, no address anywhere in the
     'macOS 安装、升级与卸载',
     'Android 安装、升级与卸载',
     'iPhone 安装、升级与卸载',
+    'Linux 安装、升级与卸载',
   ]);
-  await expect(card(page, 'linux')).toContainText('Linux 版本即将推出，敬请期待。');
+  await expect(card(page, 'linux')).toContainText('Linux 版本暂未发布，请稍后再来。');
+  await expect(card(page, 'linux').getByTestId('linux-commands')).toHaveCount(0);
   // DL3-07: the licence card is gone.
   await expect(page.getByText('开源许可与源代码')).toHaveCount(0);
 
@@ -146,8 +148,12 @@ test('the buttons redirect to the file; withdrawn or unknown ones lead back to t
   page,
 }) => {
   await downloads('multi');
+  // As a browser navigates (it asks for a page); a command-line download is checked below.
   const redirect = async (path: string) => {
-    const response = await page.request.get(path, { maxRedirects: 0 });
+    const response = await page.request.get(path, {
+      maxRedirects: 0,
+      headers: { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' },
+    });
     expect(response.status(), path).toBe(302);
     expect(response.headers()['cache-control']).toBe('no-store');
     expect(response.headers()['referrer-policy']).toBe('no-referrer');
@@ -165,6 +171,30 @@ test('the buttons redirect to the file; withdrawn or unknown ones lead back to t
   expect(await redirect('/download/get/linux/x64/appimage')).toBe('/download#linux');
   expect(await redirect('/download/get/windows/x64/dmg')).toBe('/download#windows');
   expect(await redirect('/download/get/beos/x64/exe')).toBe('/download');
+  // A command-line download (curl, wget: no page wanted) of the same missing files gets a 404, so
+  // `curl -fL -o file` fails instead of saving the download page under the package's name
+  // (handoff_linux.md 9.4); a published file redirects it like a browser.
+  for (const path of [
+    '/download/get/linux/x64/deb',
+    '/download/get/macos/x64/dmg',
+    '/download/get/beos/x64/exe',
+  ]) {
+    const response = await page.request.get(path, {
+      maxRedirects: 0,
+      headers: { accept: '*/*', 'user-agent': 'curl/8.5.0' },
+    });
+    expect(response.status(), path).toBe(404);
+    expect(response.headers()['cache-control']).toBe('no-store');
+    expect(await response.text()).toContain('下载不存在');
+  }
+  const curl = await page.request.get('/download/get/android/arm64-v8a/apk', {
+    maxRedirects: 0,
+    headers: { accept: '*/*', 'user-agent': 'curl/8.5.0' },
+  });
+  expect(curl.status()).toBe(302);
+  expect(curl.headers()['location']).toBe(
+    'https://downloads.example.test/AsterLink-1.2.3-android-arm64-v8a.apk',
+  );
 
   // A click follows the redirect to the file (intercepted: nothing is downloaded).
   await page.route('https://downloads.example.test/**', (route) =>
@@ -276,7 +306,10 @@ test('with the backend unreachable the pages still answer and say so', async ({ 
   await shot(page, 'download-unavailable');
   expect(
     (
-      await page.request.get(`${offline}/download/get/android/arm64-v8a/apk`, { maxRedirects: 0 })
+      await page.request.get(`${offline}/download/get/android/arm64-v8a/apk`, {
+        maxRedirects: 0,
+        headers: { accept: 'text/html' },
+      })
     ).headers()['location'],
   ).toBe('/download#android');
   await page.goto(`${offline}/`);

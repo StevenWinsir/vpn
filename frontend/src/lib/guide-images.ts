@@ -9,7 +9,7 @@ export type GuideImage = {
   /** The widest the page shows it, in CSS pixels (the zoom shows it larger). */
   display: number;
   device: 'phone' | 'desktop' | 'menubar';
-  platform: 'windows' | 'macos' | 'android' | 'ios';
+  platform: 'windows' | 'macos' | 'android' | 'ios' | 'linux';
   scene: string;
   /** Only a hand-taken system picture: the device and system it was taken on. */
   capture?: { device: string; system: string };
@@ -201,6 +201,162 @@ export const guideImages: Record<string, GuideImage> = {
     "sha256": "e9d5b413bbe537d794986e4ffb13176e4c52706e7fe23104dbf2c8626b02c695",
     "bytes": 39844,
     "alt": "首次连接时 AsterLink 显示的说明页“首次连接需要添加 VPN 配置”，列出三条说明，下方是“继续”和“稍后再说”按钮"
+  },
+  "linux/account": {
+    "file": "/guide/linux/account.5826208d.webp",
+    "width": 1000,
+    "height": 680,
+    "display": 1000,
+    "device": "desktop",
+    "platform": "linux",
+    "scene": "30-account",
+    "sourceSha256": "2a238bc25eb6f762c50760e1d3aea6e417fc3d3fda11e558fd02de93ef9d6cdd",
+    "sha256": "5826208d1bd523bff0a30707f6a3a149ad0245f578ddd395ab0370b39c08cab4",
+    "bytes": 22932,
+    "alt": "AsterLink 账户页，显示账户邮箱、套餐与到期日、“续费或升级”等按钮，以及外观和通用设置"
+  },
+  "linux/command-line-session": {
+    "file": "/guide/linux/command-line-session.9e211649.webp",
+    "width": 1000,
+    "height": 680,
+    "display": 1000,
+    "device": "desktop",
+    "platform": "linux",
+    "scene": "19-connect-command-line-session",
+    "sourceSha256": "dd8ef9fb678a3ab8e4481f03b8c256b1c7ad7c487a4898592ac10480883d950e",
+    "sha256": "9e211649a5aff50dace06c47fcb7fdce5da64d2a1db0a6c57f0d88eee14b1b45",
+    "bytes": 30050,
+    "alt": "AsterLink 连接页显示“已连接”，上方提示“由命令行登录。关闭或退出 AsterLink 不会结束这次登录，连接会保持。”"
+  },
+  "linux/connect-connected": {
+    "file": "/guide/linux/connect-connected.66be7972.webp",
+    "width": 1000,
+    "height": 680,
+    "display": 1000,
+    "device": "desktop",
+    "platform": "linux",
+    "scene": "12-connect-connected",
+    "sourceSha256": "ae917a4595ee91af4fda671ea5c7117348df23620c129690b854abe8a5610724",
+    "sha256": "66be797294c6186f967d54a4deb59660155badd79871d61f1ad5ba359e7942f7",
+    "bytes": 26826,
+    "alt": "AsterLink 连接页显示“已连接”，右下角的实时速率卡片显示上传下载速度和“本次已用 430.00 MB · 按倍率计 430.00 MB”"
+  },
+  "linux/connect-ready": {
+    "file": "/guide/linux/connect-ready.bb468787.webp",
+    "width": 1000,
+    "height": 680,
+    "display": 1000,
+    "device": "desktop",
+    "platform": "linux",
+    "scene": "10-connect-ready",
+    "sourceSha256": "f86cbe0f96de64836f109ba4b629ca2bc85189e97b3228bf62f69fa4c78a9ca4",
+    "sha256": "bb46878742a9bc2fcb1bb29c580dbab16580b97e617be07a2b7aa2f81ddff5b6",
+    "bytes": 19188,
+    "alt": "AsterLink 连接页，左侧是连接、线路、账户三个页面，中间是未连接状态的大圆形按钮，下方是当前线路、套餐和实时速率三张卡片"
+  },
+  "linux/lines": {
+    "file": "/guide/linux/lines.a5ed6ac9.webp",
+    "width": 1000,
+    "height": 470,
+    "display": 1000,
+    "device": "desktop",
+    "platform": "linux",
+    "scene": "20-lines",
+    "sourceSha256": "e95ef5836c22fb6e8a87680214d790974b383f8f69eae4f9bef0df391326916c",
+    "sha256": "a5ed6ac9663d53cf4f459741eaab881320080237a21b6ecbb433025452472cad",
+    "bytes": 15978,
+    "alt": "AsterLink 线路页，上方是搜索框和“全部”“专线”“普通线路”筛选，下面按地区分组列出线路"
+  },
+  "linux/lines-rate": {
+    "file": "/guide/linux/lines-rate.69506ade.webp",
+    "width": 712,
+    "height": 90,
+    "display": 712,
+    "device": "desktop",
+    "platform": "linux",
+    "scene": "20-lines",
+    "sourceSha256": "e95ef5836c22fb6e8a87680214d790974b383f8f69eae4f9bef0df391326916c",
+    "sha256": "69506ade78194762b6f8a98432805bae56d975637dfedbca1308c176785800f0",
+    "bytes": 3298,
+    "alt": "线路列表中的一行：东京专线 01，标有“专线”和“线路倍率 1×”"
+  },
+  "linux/login": {
+    "file": "/guide/linux/login.dc1c14d7.webp",
+    "width": 1000,
+    "height": 680,
+    "display": 1000,
+    "device": "desktop",
+    "platform": "linux",
+    "scene": "01-login",
+    "sourceSha256": "1af72d1a12ad72b0c4415b3810e76f0c943eaa431eacf73bed69d701ea5c66bb",
+    "sha256": "dc1c14d78889fa8e38aaa90cbb625c3d1687a260c79e7074d2a0936ae08f816a",
+    "bytes": 25788,
+    "alt": "AsterLink 登录页，右侧依次是邮箱、密码输入框、“记住密码”勾选框和“登录”按钮"
+  },
+  "linux/login-permission": {
+    "file": "/guide/linux/login-permission.ad4a25b5.webp",
+    "width": 1000,
+    "height": 680,
+    "display": 1000,
+    "device": "desktop",
+    "platform": "linux",
+    "scene": "03-login-service-permission",
+    "sourceSha256": "50ba62fa59408dd27fff3f093b80b4ceb5d2bc24b0261507d4c654b5841a6bf8",
+    "sha256": "ad4a25b55192877167bd5b9e428b2285575100dd0319e3ff203d25a871cfa724",
+    "bytes": 31956,
+    "alt": "AsterLink 登录页，上方是“当前用户无权使用 AsterLink”卡片，说明要在桌面会话中打开或加入 asterlink 用户组，下面有“重新检测”按钮"
+  },
+  "linux/login-service-start": {
+    "file": "/guide/linux/login-service-start.b5784b7d.webp",
+    "width": 1000,
+    "height": 680,
+    "display": 1000,
+    "device": "desktop",
+    "platform": "linux",
+    "scene": "04-login-service-start",
+    "sourceSha256": "320e49432a6b211b7c4c8578f98b52278ba7c0ebe3fe5814ce16d0dab6ce8460",
+    "sha256": "b5784b7d87840118f606c31368b8702da1dd5786bef51ff1f792f47042a0f4db",
+    "bytes": 32736,
+    "alt": "AsterLink 登录页，上方是“后台服务未运行”卡片，卡片里有启动命令 sudo systemctl start asterlinkd、“复制命令”和“重新检测”两个按钮"
+  },
+  "linux/plan-card": {
+    "file": "/guide/linux/plan-card.2557ccdc.webp",
+    "width": 712,
+    "height": 203,
+    "display": 712,
+    "device": "desktop",
+    "platform": "linux",
+    "scene": "10-connect-ready",
+    "sourceSha256": "f86cbe0f96de64836f109ba4b629ca2bc85189e97b3228bf62f69fa4c78a9ca4",
+    "sha256": "2557ccdc5a6ea45db25ee27f863f5439c117547b88e5141f87a4e202e2af6da6",
+    "bytes": 9850,
+    "alt": "连接页下方的三张卡片：当前线路东京专线 01，套餐卡显示剩余 137.50 GB 和 2026-12-26 到期，实时速率"
+  },
+  "linux/tray": {
+    "file": "/guide/linux/tray.e4b7de30.webp",
+    "width": 256,
+    "height": 202,
+    "display": 256,
+    "device": "menubar",
+    "platform": "linux",
+    "scene": "42-tray-connected",
+    "sourceSha256": "32b956234a892f34eb05a7492fa1fd4afb9a843f2b2d40485d86f79ff5c76f7c",
+    "sha256": "e4b7de30a9891adb494e21ff1bc1c39e3dbf821c5729fbb33a39022336097807",
+    "bytes": 3454,
+    "alt": "AsterLink 托盘菜单：第一行是“已连接 · 东京专线 01”，下面是“显示窗口”“断开”和“退出”"
+  },
+  "linux/updated": {
+    "file": "/guide/linux/updated.9ba7d0b3.webp",
+    "width": 1000,
+    "height": 680,
+    "display": 1000,
+    "device": "desktop",
+    "platform": "linux",
+    "scene": "36-connect-updated",
+    "sourceSha256": "20a5c1b7af380c4e7dcb735ade1a20e74f5ebd1af66c37e74fc715b318a5da2f",
+    "sha256": "9ba7d0b3c444a3e7bd2329bc70a02544112c47bacb2a5cc1f3f7581c24d70f92",
+    "bytes": 22732,
+    "alt": "AsterLink 连接页上方的提示“AsterLink 已更新，请重新打开以使用新版本。”和“重新打开”按钮"
   },
   "macos/account": {
     "file": "/guide/macos/account.73e555ed.webp",

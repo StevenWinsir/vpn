@@ -211,6 +211,8 @@ test('robots.txt and sitemap.xml follow the switch (handoff_seo.md 4, D13)', () 
     '/guide/macos',
     '/guide/android',
     '/guide/ios',
+    // Round 8 of handoff_linux.md (9.4): the Linux guide joins.
+    '/guide/linux',
     '/terms',
     '/privacy',
   ];
@@ -257,9 +259,9 @@ test('every page of src/app is in the policy table and declares its own value (S
       continue;
     }
     if (route === '/guide/[platform]') {
-      // One page file serves the four platform guides (handoff_seo.md D5), each in the table.
+      // One page file serves the five platform guides (handoff_seo.md D5), each in the table.
       assert.match(source, /indexableMetadata\(guidePath\(platform\)\)/, route);
-      for (const id of ['windows', 'macos', 'android', 'ios']) {
+      for (const id of ['windows', 'macos', 'android', 'ios', 'linux']) {
         assert.equal(policies[`/guide/${id}`]?.index, true, `/guide/${id}`);
         seen.add(`/guide/${id}`);
       }
@@ -647,6 +649,7 @@ test('the software entries name the released platforms only, never an address (S
       download('android', 'universal', '1.0.0'),
       download('android', 'arm64-v8a', '1.2.0'),
       download('windows', 'x64', '2.0.0'),
+      download('linux', 'x64', '1.0.0'),
     ],
   });
   assert.deepEqual(
@@ -654,6 +657,7 @@ test('the software entries name the released platforms only, never an address (S
     [
       ['AsterLink for Windows', 'Windows 10, Windows 11', '2.0.0', `${origin}/download#windows`],
       ['AsterLink for Android', 'Android', '1.2.0', `${origin}/download#android`],
+      ['AsterLink for Linux', 'Linux', '1.0.0', `${origin}/download#linux`],
     ],
   );
   for (const app of apps) {

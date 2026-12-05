@@ -4,7 +4,7 @@
 
 ## 1. 它是什么
 
-- 一个纯网站静态内容页（`handoff_seo.md` D5，第 3 轮起）：`/guide` 是总览页（开始之前、四个平台入口；按访客设备高亮推荐的平台，只在浏览器里判断，服务器输出的内容对所有访客相同）；每个平台一个独立地址 `/guide/windows`、`/guide/macos`、`/guide/android`、`/guide/ios`，各有自己的标题和描述（`frontend/src/lib/seo-copy.ts`）。平台切换是四个普通链接。旧地址 `/guide?platform=x` 永久跳转（308）到 `/guide/x`，参数无效时跳到 `/guide`；`/guide/未知值` 返回 404。**不读写后端、不新增接口、不新增数据库表、不新增 `.env` 参数**，与客户端计费、节点、租约、计量没有任何交集。
+- 一个纯网站静态内容页（`handoff_seo.md` D5，第 3 轮起）：`/guide` 是总览页（开始之前、五个平台入口；按访客设备高亮推荐的平台，只在浏览器里判断，服务器输出的内容对所有访客相同）；每个平台一个独立地址 `/guide/windows`、`/guide/macos`、`/guide/android`、`/guide/ios`、`/guide/linux`（Linux 于 handoff_linux.md 第 8 轮加入），各有自己的标题和描述（`frontend/src/lib/seo-copy.ts`）。平台切换是五个普通链接。旧地址 `/guide?platform=x` 永久跳转（308）到 `/guide/x`，参数无效时跳到 `/guide`；`/guide/未知值` 返回 404。**不读写后端、不新增接口、不新增数据库表、不新增 `.env` 参数**，与客户端计费、节点、租约、计量没有任何交集。
 - 不要求登录（与 `/download` 一致）：未登录也能打开，侧栏照常显示；页面不得包 `RequireAuth`。
 - 侧栏入口在 `frontend/src/components/site-shell.tsx`：“下载客户端”之后、“账号设置”之前，管理员同样可见，始终显示。`/guide` 和 `/guide/` 开头的地址都算工作区（有侧栏），“使用教程”在两者上都高亮；在线客服的页面判断（`support-widget.tsx` 的 `isSupportPage`）同样包含平台页。站内链接一律用 `guidePath(平台)`，不要再写 `?platform=`（`test:seo` 会检查）。
 - 教程与 APP 版本强绑定，随代码发布、一起评审；不做后台在线编辑。
@@ -13,7 +13,7 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| `frontend/src/lib/guides.ts` | 教程内容（四个平台的章节、步骤、截图键与高亮、常见问题）与平台选择函数，纯 TS，不依赖 React |
+| `frontend/src/lib/guides.ts` | 教程内容（五个平台的章节、步骤、截图键与高亮、常见问题）与平台选择函数，纯 TS，不依赖 React |
 | `frontend/src/lib/guide-images.ts` | **自动生成**的图片清单（路径、尺寸、来源场景、来源与输出的 SHA-256、字节数、替代文字），不要手改 |
 | `frontend/public/guide/<平台>/<键>.<哈希前8位>.webp` | 处理后的图片，文件名带内容哈希；清单之外的文件不得留在这里 |
 | `frontend/guide-shots.json` | 截图选单（来源场景、裁切、输出宽度、替代文字）与“待补拍的系统画面”清单 `pendingManual` |
@@ -26,12 +26,12 @@
 
 每个平台一个对象：`id`、`name`、`icon`、`device`（适用设备一行字）、`downloadKey`（`android` / `ios` 对应下载页的发布配置，桌面端为 `null`）、`sections`、`faq`。
 
-- **章节** `Section`：`id`（页面锚点，同一平台内唯一，不得叫 `faq` 或 `help`）、`title`、`steps`、可选 `note`（`tip` 提示或 `warn` 注意）。每个平台必须按顺序包含 `requiredSections` 里的全部章节：`device`、`download`、`authorize`、`login`、`lines`、`connect`、`usage`、`background`、`upgrade`。
+- **章节** `Section`：`id`（页面锚点，同一平台内唯一，不得叫 `faq` 或 `help`）、`title`、`steps`、可选 `note`（`tip` 提示或 `warn` 注意）。每个平台必须按顺序包含 `requiredSections` 里的全部章节：`device`、`download`、`authorize`、`login`、`lines`、`connect`、`usage`、`background`、`upgrade`；允许在其间插入平台自己的章节（Linux 在 `background` 与 `upgrade` 之间有两个“服务器：”章节）。
 - **步骤** `Step`：`title`、`body`（纯文本）、可选 `download: true`（“下载”步骤，每个平台恰好一个；页面按下载是否可用显示“前往下载”或“安装包请联系客服获取”）、可选 `shot` 与 `highlights`。步骤序号由顺序决定，不手写。
-- **正文写法**：`**加粗**`；站内链接 `[文字](/路径)`，路径只能是 `guideLinkPaths` 白名单（`/register`、`/plans`、`/download`、`/dashboard`、`/tickets`、`/forgot-password`、`/guide` 和四个平台页）；正文里的 ①②③ 指向同号的截图编号框。正文不得出现网址、邮箱。
+- **正文写法**：`**加粗**`；`` `命令` ``（终端里要输入的命令，页面上显示为等宽代码；只有 Linux 教程使用，命令必须是客户端实有的子命令，不得出现 `curl … | sh` 一类管道安装）；站内链接 `[文字](/路径)`，路径只能是 `guideLinkPaths` 白名单（`/register`、`/plans`、`/download`、`/dashboard`、`/tickets`、`/forgot-password`、`/guide` 和五个平台页）；正文里的 ①②③ 指向同号的截图编号框。正文不得出现网址、邮箱。
 - **截图键** `shot`：形如 `ios/vpn-setup`，必须在 `guide-images.ts` 里；只能引用本平台的图。
 - **高亮** `highlights`：`{ n, rect: [左, 上, 宽, 高], shape?: 'circle', badge?: 'end' }`，坐标是占图片宽高的百分比（0–100，不得越界），`n` 必须从 1 起按 1、2、3 连续编号，并且和正文里的 ①②③ 一一对应；没有截图的步骤不能有高亮。
-- **常见问题** `faq`：`{ q, a }`；四个平台共用的问题在 `commonFaq`，页面显示时与平台自己的合并。
+- **常见问题** `faq`：`{ q, a }`；各平台共用的问题在 `commonFaq`，页面显示时与平台自己的合并。
 
 写作规范（`handoff_guide.md` 4.7）：一步只做一件事，动词开头；按钮名称用中文引号并与 APP 完全一致（以各端 `texts.json`、`strings.xml`、视图源码为准，不凭记忆）；不写技术名词与引擎名称；桌面端不出现“VPN”“内核”“协议”“TUN”“Helper”“DNS”“端口”；任何地方不出现“开发版”、真实线路名、真实服务器地址、真实邮箱；不写无法证明的承诺（网站文案守卫的词表）。系统界面文字以中文系统原文为准——如果与守卫词冲突，把原文短语加入 `frontend/scripts/copy-guard.test.mjs` 与 `frontend/tests/copy-words.ts` 两处放行清单并注明“系统原文”，不得关闭守卫。
 
@@ -54,17 +54,18 @@ npm run typecheck && npm run lint
 python3 scripts/test-payment-web.py --output /tmp/guide-out --spec guide --spec ui-copy --spec theme
 ```
 
-该命令在仓库根目录运行；用 `PLAYWRIGHT_CHROME_PATH` 指定本机 Chrome，`--output` 是输出目录。浏览器用例把 4 个平台 × 390 与 1280 宽 × 浅色与深色共 16 张整页截图写到输出目录下的 `screens/guide-<平台>-<宽度>-<主题>.png`（具体子目录以脚本输出为准），同时断言无横向溢出、无破图。
+该命令在仓库根目录运行；用 `PLAYWRIGHT_CHROME_PATH` 指定本机 Chrome，`--output` 是输出目录。浏览器用例把 5 个平台 × 390 与 1280 宽 × 浅色与深色共 20 张整页截图写到输出目录下的 `screens/guide-<平台>-<宽度>-<主题>.png`（具体子目录以脚本输出为准），同时断言无横向溢出、无破图。
 
 ## 4. APP 界面改版后更新截图
 
-截图来自四个客户端现有的“界面预览”套件（虚构数据，不连服务、不碰真实账号）。APP 改了界面或按钮名称后：
+截图来自各客户端现有的“界面预览”套件（虚构数据，不连服务、不碰真实账号）。APP 改了界面或按钮名称后：
 
 | 平台 | 重新生成素材 | 说明 |
 | --- | --- | --- |
 | macOS | `python3 scripts/test-native-macos.py --suite ui --run-id guide` | 产出 `artifacts/native-macos/guide-ui/`（含 `texts.json`） |
 | Windows | 只能在 Windows 上跑 `python3 scripts/test-native-windows.py --suite ui`；没有 Windows 机器时，取 CI 里 Windows 工作流的 `windows-ui-preview` 产物（保留 14 天）解压使用 | 含 `texts.json` |
 | Android | `python3 scripts/test-native-android.py --suite ui`，取 `artifacts/native-android/ui` 里 `guide-*.png`；或取 Android CI 的 `android-ui-screenshots` 产物 | 这些 `guide-` 图由测试类 `GuideScreenshotTest` 用发布渠道的构建信息拍摄，没有“开发版”标记 |
+| Linux | 只能在 Linux 上跑 `python3 scripts/test-native-linux.py --suite gui --out artifacts/native-linux/gui`；没有 Linux 机器时，取 Linux CI 的 `linux-gui` 产物（按仓库的产物保留期限）里的 `artifacts/native-linux/gui/preview` 使用 | 含 `texts.json`；托盘菜单图是设计预览画出的，不是系统截图 |
 | iOS | `python3 scripts/test-native-ios.py --suite ui --runtime latest` | 产出 `artifacts/native-ios/ui/screenshots`；脚本已把模拟器状态栏固定为 9:41、满信号、满电。worktree 里跑需先从主检出复制被忽略的 `apps/ios/.env`、`Config/Generated.xcconfig`、`Frameworks/` |
 
 然后：
@@ -75,7 +76,7 @@ python3 scripts/test-payment-web.py --output /tmp/guide-out --spec guide --spec 
 ```sh
 cd frontend
 PLAYWRIGHT_CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
-  npm run guide:images -- --macos <macOS 素材目录> --windows <Windows 素材目录> --android <Android 素材目录> --ios <iOS 素材目录>
+  npm run guide:images -- --macos <macOS 素材目录> --windows <Windows 素材目录> --android <Android 素材目录> --ios <iOS 素材目录> --linux <Linux 素材目录>
 ```
 
    脚本用本机 Chrome 解码、裁切、缩放并编码 WebP（质量 0.82，不新增 npm 依赖），写出 `public/guide/` 下带哈希的文件和 `src/lib/guide-images.ts`，并删除清单之外的旧文件。macOS 与 Windows 有 `texts.json`，脚本会检查画面里的全部文字：不得含“开发版”、不得含 `example.com` 以外的域名、不得含网站禁用词，任何一条命中则不写清单并退出。同一输入重复运行结果逐字节一致。
@@ -157,9 +158,9 @@ APP 自己的界面可以自动生成，但**系统弹窗和系统设置页只�
 
 ## 7. 测试与 CI
 
-- `npm run test:guide`（CI 的 Web validation 里运行）：四个平台齐全、必备章节、锚点唯一、每平台恰好一个下载步骤；链接都在白名单内；教程与图片替代文字过禁用词（复用 `copy-words.ts`，桌面端另禁“VPN”等）；没有网址与邮箱；平台选择函数；选单与清单一一对应、来源场景可追溯、文件字节与哈希与尺寸和清单一致、文件名带哈希、单张与总量预算、`public/guide` 下没有清单外的文件；高亮不越界、编号与正文一致；手动图必须带拍摄设备与系统；`pendingManual` 指向真实步骤。
+- `npm run test:guide`（CI 的 Web validation 里运行）：五个平台齐全、必备章节（允许插入平台自己的章节）、锚点唯一、每平台恰好一个下载步骤；链接都在白名单内；教程与图片替代文字过禁用词（复用 `copy-words.ts`，桌面端另禁“VPN”等）；没有网址与邮箱；平台选择函数；选单与清单一一对应、来源场景可追溯、文件字节与哈希与尺寸和清单一致、文件名带哈希、单张与总量预算、`public/guide` 下没有清单外的文件；高亮不越界、编号与正文一致；手动图必须带拍摄设备与系统；`pendingManual` 指向真实步骤。
 - `npm run test:copy`：源码文案守卫，覆盖 `app/guide/page.tsx`、`components/guide-view.tsx`、`lib/guides.ts`、`lib/guide-images.ts`。
-- 浏览器用例 `tests/guide.spec.ts`（随 `playwright.payment.config.ts`，由 `scripts/test-payment-web.py` 驱动）：侧栏位置与高亮（用户与管理员）、未登录可访问、深链与刷新保持、四种设备 UA 自动识别、下载可用性提示、下载页互链、四平台 × 两种宽度 × 两种主题无横向溢出并存档整页截图、无破图、只请求当前平台图片、放大层、减少动态效果、编号框落点证据。`ui-copy.spec` 与 `theme.spec` 的页面清单也包含 `/guide`。
+- 浏览器用例 `tests/guide.spec.ts`（随 `playwright.payment.config.ts`，由 `scripts/test-payment-web.py` 驱动）：侧栏位置与高亮（用户与管理员）、未登录可访问、深链与刷新保持、五种设备 UA 自动识别（Chrome OS 归为 Windows）、下载可用性提示、下载页互链、五平台 × 两种宽度 × 两种主题无横向溢出并存档整页截图、无破图、只请求当前平台图片、放大层、减少动态效果、编号框落点证据。`ui-copy.spec` 与 `theme.spec` 的页面清单也包含 `/guide`。
 - 本功能不涉及后端、数据库与 APP 产品代码，不需要 Go 测试与 APP 套件的全量回归；改了 APP 的截图测试代码时只需跑对应的 `--suite ui`。
 
 ## 8. 发布、回滚与缓存

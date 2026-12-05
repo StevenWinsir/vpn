@@ -86,6 +86,32 @@ python3 scripts/build-native-macos.py --configuration Debug
 
 构建参数在构建时严格校验并写入签名后的 bundle，之后改 `.env` 不影响已安装的 App；正式入口必须 HTTPS。`--suite tun` 会改动本机路由/DNS，必须在受控测试机上显式授权后运行，见 [handoff_app.md](handoff_app.md) 与 [docs/macos-tun-poc.md](docs/macos-tun-poc.md)。以上是开发包，不代表 Apple Developer 签名、公证或 App Store 发布完成。
 
+## Linux 客户端
+
+Linux 版只有一套代码，覆盖各发行版，也同时覆盖服务器和桌面（handoff_linux.md，8 轮已完成）：
+
+- `asterlinkd`：Go 守护进程，在进程内嵌入共用的 Core，由 systemd 以 root 运行，能力受限。它是会话、计量、租约和 TUN 的唯一所有者，本机控制通道是 `/run/asterlink/control.sock`。
+- `asterlink`：Go 命令行，供服务器和终端使用，带 `--json` 输出和稳定的退出码。
+- `AsterLink`：Avalonia 桌面应用，直接复用 Windows 的 `AsterLink.Shared`。
+
+三个程序装在同一个包里，桌面应用的运行库是推荐依赖。一份 nfpm 描述生成 deb 和 rpm（x64、arm64），另有 tar.gz（附 `install.sh`）。计费沿用 Core：客户端上报、60 秒节奏、尾账、租约，Linux 没有自己的计费逻辑。
+
+| 文档 | 内容 |
+| --- | --- |
+| [docs/linux-tun-design.md](docs/linux-tun-design.md) | 网络层：TUN、路由、三种 DNS 机制、入站保护、防火墙放行、恢复记录 |
+| [docs/linux-daemon.md](docs/linux-daemon.md) | 守护进程：systemd 单元与加固、对端判定（polkit / `asterlink` 用户组）、所有权、休眠 |
+| [docs/linux-cli.md](docs/linux-cli.md) | 命令行：命令、退出码、记住账号与开机自动连接 |
+| [docs/linux-ui.md](docs/linux-ui.md) | 桌面应用：页面、密钥环、托盘、单实例、升级提示 |
+| [docs/linux-release.md](docs/linux-release.md) | 打包、签名、发布审计、下载后台录入与网站上线 |
+
+网站的 `/download` 有 Linux 卡片：上架后显示按钮、SHA-256，以及给服务器复制的下载命令，命令使用本站的稳定地址 `/download/get/linux/<架构>/<格式>`。使用教程在 `/guide/linux`，分桌面和服务器两部分。
+
+```bash
+python3 scripts/test-native-linux.py --suite foundation --suite core   # 锁文件与参数契约、Go 单测与两种架构的交叉编译
+```
+
+需要 root、网络命名空间、systemd 或 Xvfb 的套件（netsim、dns、systemd、cli、package、package-matrix、gui、soak）只在 Linux CI（`.github/workflows/linux.yml`）的一次性 runner 和容器里运行，不要在开发机上运行。正式出包的命令和签名密钥的传入方式见 [docs/linux-release.md](docs/linux-release.md) 第 5 节。**目前没有真机验证**：所有“实机”项都记为 BLOCKED，补测清单是 handoff_linux.md 第 13 节的 R-01 … R-10。
+
 ## 管理节点和计费
 
 节点 YAML 只接受 `proxies:` 下的自包含节点，支持受限 Shadowsocks AEAD、HTTP、SOCKS5；不接受 providers、脚本或任意完整 Clash 控制配置。密码在管理员的授权读取中可见，不出现在列表、普通账户 API 或审计记录里。

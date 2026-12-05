@@ -90,8 +90,15 @@ const canonicalOf = (part: string) =>
 // "http://h:1" and "http://h:1/" name the same page.
 const same = (a: string) => new URL(a).href;
 
-// Round 3 adds the four platform guides and the two trust pages (handoff_seo.md 4).
-const platformGuides = ['/guide/windows', '/guide/macos', '/guide/android', '/guide/ios'];
+// Round 3 adds the platform guides and the two trust pages (handoff_seo.md 4); the Linux guide
+// joins them in handoff_linux.md round 8.
+const platformGuides = [
+  '/guide/windows',
+  '/guide/macos',
+  '/guide/android',
+  '/guide/ios',
+  '/guide/linux',
+];
 const indexable = [
   '/',
   '/plans',
@@ -172,7 +179,7 @@ test('S1-04: robots.txt and sitemap.xml in both positions of the switch', async 
   expect(offMap.html).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
   expect(locs(offMap.html)).toEqual([]);
   const onMap = await get(indexedURL, '/sitemap.xml');
-  // S3-12: all ten indexable sitemap addresses, no more and no fewer.
+  // S3-12: all eleven indexable sitemap addresses (ten before the Linux guide), no more and no fewer.
   expect(locs(onMap.html)).toEqual(sitemapPaths.map((p) => `${indexedURL}${p}`));
   for (const answer of [offRobots, onRobots, offMap, onMap])
     expect(answer.headers['x-robots-tag']).toBe('noindex');
@@ -280,7 +287,7 @@ function textOf(html: string): string {
 const markupOf = (html: string) =>
   html.replace(/<script\b[\s\S]*?<\/script>/g, '').replace(/<template\b[\s\S]*?<\/template>/g, '');
 
-async function setDownloads(set: 'empty' | 'base') {
+async function setDownloads(set: 'empty' | 'base' | 'linux') {
   const response = await fetch(`${fixture.api}/fixture/downloads?set=${set}`, {
     method: 'POST',
     headers: { 'X-Acceptance-Control': fixture.control },
@@ -528,7 +535,7 @@ test('S3-01: each platform guide is complete in the first HTML, with its own tit
     titles.add(titleOf(answer.head));
     seen.push(answer.html);
   }
-  expect(titles.size).toBe(4);
+  expect(titles.size).toBe(platformIds.length);
 });
 
 test('S3-02: the old query addresses move for good; an unknown platform is a missing page', async () => {
@@ -581,6 +588,7 @@ test('S3-06: every JSON-LD block parses and says what the page shows; none witho
     '/download': ['BreadcrumbList', 'SoftwareApplication'],
     '/guide': ['BreadcrumbList'],
     '/guide/windows': ['BreadcrumbList'],
+    '/guide/linux': ['BreadcrumbList'],
     '/terms': ['BreadcrumbList'],
     '/privacy': ['BreadcrumbList'],
   };
@@ -607,6 +615,14 @@ test('S3-06: every JSON-LD block parses and says what the page shows; none witho
     ['首页', `${indexedURL}/`],
     ['使用教程', `${indexedURL}/guide`],
     ['Windows', `${indexedURL}/guide/windows`],
+  ]);
+  const linuxTrail = ldOf((await get(indexedURL, '/guide/linux')).body)[0];
+  expect(
+    (linuxTrail.itemListElement as { name: string; item: string }[]).map((i) => [i.name, i.item]),
+  ).toEqual([
+    ['首页', `${indexedURL}/`],
+    ['使用教程', `${indexedURL}/guide`],
+    ['Linux', `${indexedURL}/guide/linux`],
   ]);
   // The product prices are the card prices, plan by plan.
   const plansPage = await get(indexedURL, '/plans');
@@ -658,6 +674,7 @@ test('S3-09: software entries for the released platforms only, and none when not
   const apps = (html: string) =>
     ldOf(html).filter((b) => b['@type'] === 'SoftwareApplication') as (Thing & {
       name: string;
+      operatingSystem: string;
       softwareVersion: string;
     })[];
   const base = await get(indexedURL, '/download');
@@ -666,6 +683,26 @@ test('S3-09: software entries for the released platforms only, and none when not
   expect(blocks).not.toContain('/download/get/');
   expect(blocks).not.toMatch(/downloadUrl|offers|aggregateRating|review/);
   try {
+    // The Linux packages (handoff_linux.md round 8, L8-01): one entry for the platform, the
+    // version of its packages, no address.
+    await setDownloads('linux');
+    await expect
+      .poll(
+        async () =>
+          apps((await get(indexedURL, '/download')).body).map((a) => [
+            a.name,
+            a.operatingSystem,
+            a.softwareVersion,
+          ]),
+        { timeout: 10000 },
+      )
+      .toEqual([
+        ['AsterLink for Android', 'Android', '1.2.3'],
+        ['AsterLink for Linux', 'Linux', '1.0.0'],
+      ]);
+    expect(JSON.stringify(ldOf((await get(indexedURL, '/download')).body))).not.toContain(
+      '/download/get/',
+    );
     await setDownloads('empty');
     await expect
       .poll(async () => apps((await get(indexedURL, '/download')).body).length, { timeout: 10000 })
