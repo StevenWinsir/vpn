@@ -137,13 +137,13 @@ python3 scripts/package-native-linux.py --env-file apps/linux/.env --rpm-signing
 第 8 轮起网站的 Linux 卡片和教程 `/guide/linux` 已经就绪，**不需要改网站代码**，录入后台即可（U-83）：
 
 1. 把公开目录里的包上传到公网 https 地址（与其他平台相同，见 [client-downloads.md](client-downloads.md) 第 1 节）。文件名保持 `AsterLink-<版本>-linux-<x64|arm64>.<deb|rpm|tar.gz>` 不变：网站生成的命令按录入单的文件名保存文件，tar.gz 的解压文件夹名也是它。
-2. 打开 **管理后台 → 客户端下载 → Linux**，按私有目录里 `download-entry.txt` 的六条逐条“添加”：架构、格式、版本号、文件名、SHA-256、文件大小照抄，下载地址填第 1 步的地址，核对后“上架”。只上架其中几条也可以，网站只为上架的条目显示按钮和命令。
-3. 约 30 秒后打开 `/download#linux`：按钮显示架构与大小；按钮下方的“服务器下载命令”每条是 `curl -fL -o <文件名> '<本站>/download/get/linux/<架构>/<格式>'`、`sha256sum -c` 校验和安装命令。在一台能上网的机器上复制一条运行，校验应显示 `OK`。
+2. 打开 **管理后台 → 客户端下载 → Linux**，按私有目录里 `download-entry.txt` 的六条逐条“添加”：架构、适用系统（录入单写成“适用系统：Ubuntu / Debian（.deb）”，与表单选项一字不差）、版本号、文件名、SHA-256、文件大小照抄，下载地址填第 1 步的地址，核对后“上架”。只上架其中几条也可以，网站只为上架的条目显示按钮和命令。
+3. 约 30 秒后打开 `/download#linux`：按钮按系统分组（Ubuntu / Debian、Fedora / Rocky / AlmaLinux / openSUSE、其他发行版），组内按钮显示架构与大小；按钮下方的“服务器下载命令”每条是 `curl -fL -o <文件名> '<本站>/download/get/linux/<架构>/<格式>'`、`sha256sum -c` 校验和安装命令。在一台能上网的机器上复制一条运行，校验应显示 `OK`。
 4. rpm 用正式密钥签名时（第 5 节 `key`），把私有目录里的 `RPM-GPG-KEY-asterlink.asc` 发布到运营者确定的位置（U-82）。网站目前不放公钥链接，教程也不要求导入公钥：用户靠 https 与 SHA-256 核对（与 deb 相同）。需要 `rpm -K` 验证的用户由客服提供公钥。
 5. 换版本：编辑同一条目，改版本号、文件名、地址、SHA-256 和大小。命令里的地址 `/download/get/linux/...` 不变，旧的复制命令下载到的就是新版本，但校验行里的哈希是旧的，`sha256sum -c` 会失败，用户需要回下载页重新复制（这是有意的：命令总是和它的哈希一起变）。
 6. 下架：关闭“上架”。浏览器打开该地址跳回下载页，命令行下载得到 404 和一行中文说明，不会把网页存成安装包。
 
-网站侧的实现与测试：`frontend/src/lib/downloads.ts`（`linuxCommands`）、`frontend/src/components/download-view.tsx`、`frontend/src/lib/guides.ts`（Linux 教程）、浏览器用例 `frontend/tests/linux-release.spec.ts`（L8-03：用打包脚本的录入单写法生成录入单，后台录入、上架，网站跳转、下载并核对 SHA-256，下架后 404）。
+网站侧的实现与测试：`frontend/src/lib/downloads.ts`（`systemGroups`、`linuxCommands`）、`frontend/src/components/download-view.tsx`、`frontend/src/lib/guides.ts`（Linux 教程）、浏览器用例 `frontend/tests/linux-release.spec.ts`（按系统分组的按钮；L8-03：用打包脚本的录入单写法生成录入单，后台录入、上架，网站跳转、下载并核对 SHA-256，下架后 404）。
 
 ## 10. 待确认与建议
 

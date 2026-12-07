@@ -1,0 +1,81 @@
+$ asterlink version
+AsterLink X.Y.Z
+
+$ asterlink login
+邮箱: demo@example.com
+密码: 
+登录成功：demo@example.com
+套餐：尊享月卡（到期时间 YYYY-MM-DD）
+
+$ asterlink nodes
+   1  东京专线 01  日本 · 东京  专线  线路倍率 1×
+   2  新加坡专线 02  新加坡  专线  线路倍率 1×
+   3  香港直连 01  中国香港  普通线路  线路倍率 0.5×
+（* 为当前线路；使用 asterlink use <序号或名称> 选择线路）
+
+$ asterlink use 1
+已选择线路：东京专线 01（专线，线路倍率 1×）
+
+$ asterlink connect
+已连接：东京专线 01
+
+$ asterlink status
+账号：demo@example.com
+套餐：尊享月卡（到期时间 YYYY-MM-DD）
+剩余流量：200.00 GB（已确认）
+连接状态：已连接
+当前线路：东京专线 01（日本 · 东京，专线，线路倍率 1×）
+本次用量：上传 0 B，下载 0 B
+当前速度：上传 0 B/s，下载 0 B/s
+记住账号：未开启
+开机自动连接：未开启
+
+$ asterlink disconnect
+已断开连接
+
+$ asterlink login --remember
+邮箱: demo@example.com
+密码: 
+登录成功：demo@example.com
+套餐：尊享月卡（到期时间 YYYY-MM-DD）
+已记住账号：登录到期后将自动重新登录。可执行 asterlink autoconnect on 开启开机自动连接。
+
+$ asterlink use 1
+已选择线路：东京专线 01（专线，线路倍率 1×）
+
+$ asterlink connect
+已连接：东京专线 01
+
+$ asterlink autoconnect on
+开机自动连接已开启：后台服务启动后将自动登录并连接上次使用的线路
+
+$ asterlink status
+账号：demo@example.com
+套餐：尊享月卡（到期时间 YYYY-MM-DD）
+剩余流量：200.00 GB（已确认）
+连接状态：已连接
+当前线路：东京专线 01（日本 · 东京，专线，线路倍率 1×）
+本次用量：上传 0 B，下载 0 B
+当前速度：上传 0 B/s，下载 0 B/s
+记住账号：已开启（…）
+开机自动连接：已开启
+
+$ asterlink disconnect
+已断开连接
+
+$ asterlink autoconnect off
+开机自动连接已关闭
+
+$ asterlink logout
+已退出登录
+
+$ asterlink login --email demo@example.com --password-stdin
+登录成功：demo@example.com
+套餐：尊享月卡（到期时间 YYYY-MM-DD）
+
+$ asterlink logout
+已退出登录
+
+$ asterlink status
+AsterLink 后台服务未运行，请执行 sudo systemctl start asterlinkd 后重试
+

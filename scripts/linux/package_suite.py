@@ -287,7 +287,9 @@ class Manager:
         if self.family == 'deb':
             return self._run(['apt-get', 'install', '-y', '-q', '--no-install-recommends', str(path)])
         if self.family == 'zypper':
-            return self._run(['zypper', '-n', '-q', 'install', '--no-recommends', str(path)])
+            # --allow-unsigned-rpm is the website's openSUSE command (the release rpm is unsigned until U-82); using it here
+            # proves this zypper knows the option, and it changes nothing for the signed test package.
+            return self._run(['zypper', '-n', '-q', 'install', '--allow-unsigned-rpm', '--no-recommends', str(path)])
         return self._run(['dnf', '-y', '-q', 'install', '--setopt=install_weak_deps=False', str(path)])
 
     def install_recommended(self, path):
@@ -295,7 +297,7 @@ class Manager:
         if self.family == 'deb':
             return self._run(['apt-get', 'install', '-y', '-q', str(path)], timeout=1800)
         if self.family == 'zypper':
-            return self._run(['zypper', '-n', '-q', 'install', str(path)], timeout=1800)
+            return self._run(['zypper', '-n', '-q', 'install', '--allow-unsigned-rpm', str(path)], timeout=1800)
         # Cache only: the image build downloaded the recommendations (no mirror is reachable from the test topology).
         return self._run(['dnf', '-y', '-q', '-C', 'install', '--setopt=install_weak_deps=True', str(path)], timeout=1800)
 
@@ -896,11 +898,18 @@ class Run(ds.Run):
                                   env={'ASTERLINK_GUI': command, 'LANG': 'zh_CN.UTF-8', 'NO_AT_BRIDGE': '0', 'DISPLAY': DESKTOP_DISPLAY})
             try:
                 form = s.wait('Email', 90)
+                presses = 1
                 s.call('close')
                 ended = wait_for(lambda: not s.call('alive').get('alive', False), 30)
+                if not ended:
+                    # The same Fedora window-manager stand-in loss as the tray case above (PR #132 run 47751135254: one
+                    # WM_DELETE_WINDOW, the app neither closed nor logged a Closing): press close again, as a user would.
+                    presses = 2
+                    s.call('close')
+                    ended = wait_for(lambda: not s.call('alive').get('alive', False), 30)
                 self.record(prefix + '.no_tray', s.hello.get('ready') is True and form.get('found') and ended,
-                            'no status notifier host on this desktop: the window came up (%s) and its close button ended the app (%s) instead of '
-                            'hiding it where nobody could find it' % (form.get('found'), ended))
+                            'no status notifier host on this desktop: the window came up (%s) and its close button ended the app (%s, '
+                            'presses %d) instead of hiding it where nobody could find it' % (form.get('found'), ended, presses))
             finally:
                 s.end()
 

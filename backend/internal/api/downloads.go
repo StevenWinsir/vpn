@@ -38,14 +38,30 @@ type downloadPlatform struct {
 	Platform string   `json:"platform"`
 	Archs    []string `json:"archs"`
 	Formats  []string `json:"formats"`
+	// Systems names, for a platform whose formats belong to different families of systems
+	// (Linux), the systems each format is for. The console and the page show these names, so an
+	// administrator files a .deb under "Ubuntu / Debian" and a visitor finds it there; the format
+	// stays the key, so a row can never claim a system its file does not install on.
+	Systems map[string]string `json:"systems,omitempty"`
 }
 
 var downloadCatalog = []downloadPlatform{
-	{"windows", []string{"x64", "arm64"}, []string{"exe", "msi", "zip"}},
-	{"macos", []string{"arm64", "x64", "universal"}, []string{"dmg", "pkg"}},
-	{"android", []string{"arm64-v8a", "armeabi-v7a", "x86_64", "universal"}, []string{"apk"}},
-	{"ios", []string{"arm64"}, []string{"ipa", "app_store", "testflight"}},
-	{"linux", []string{"x64", "arm64"}, []string{"appimage", "deb", "rpm", "tar.gz"}},
+	{"windows", []string{"x64", "arm64"}, []string{"exe", "msi", "zip"}, nil},
+	{"macos", []string{"arm64", "x64", "universal"}, []string{"dmg", "pkg"}, nil},
+	{"android", []string{"arm64-v8a", "armeabi-v7a", "x86_64", "universal"}, []string{"apk"}, nil},
+	{"ios", []string{"arm64"}, []string{"ipa", "app_store", "testflight"}, nil},
+	// Linux: one package per family of distributions (handoff_linux.md D7: no AppImage is built,
+	// the format stays for compatibility and comes last).
+	{"linux", []string{"x64", "arm64"}, []string{"deb", "rpm", "tar.gz", "appimage"}, linuxSystems},
+}
+
+// linuxSystems: the distributions each Linux package installs on (the package matrix of
+// handoff_linux.md round 5 covers exactly these).
+var linuxSystems = map[string]string{
+	"deb":      "Ubuntu / Debian",
+	"rpm":      "Fedora / Rocky / AlmaLinux / openSUSE",
+	"tar.gz":   "其他发行版",
+	"appimage": "其他发行版（AppImage）",
 }
 
 // downloadSuffixes: the file a format's address must end with (case-insensitive, D7).
@@ -144,6 +160,9 @@ func checkDownloadURL(raw, format string, production bool) error {
 		return bad("下载地址必须以 https:// 开头")
 	}
 	if !strings.HasSuffix(strings.ToLower(u.Path), downloadSuffixes[format]) {
+		if system, ok := linuxSystems[format]; ok {
+			return bad("下载地址的文件名须以 " + downloadSuffixes[format] + " 结尾，与所选系统（" + system + "）的安装包一致")
+		}
 		return bad("下载地址的文件名须以 " + downloadSuffixes[format] + " 结尾，与所选格式一致")
 	}
 	return nil
@@ -175,6 +194,9 @@ func validateDownload(in *downloadInput, production bool) error {
 		return downloadField("arch", "请选择该平台支持的架构")
 	}
 	if !slices.Contains(p.Formats, in.Format) {
+		if p.Systems != nil {
+			return downloadField("format", "请选择适用系统")
+		}
 		return downloadField("format", "请选择该平台支持的格式")
 	}
 	in.AppVersion = strings.TrimSpace(in.AppVersion)

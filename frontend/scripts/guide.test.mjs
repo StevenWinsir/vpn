@@ -14,11 +14,13 @@ import {
   downloadAvailable,
   faqFor,
   guideLinkPaths,
+  guideCommands,
   guidePath,
   guideTexts,
   legacyGuideTarget,
   markNumbers,
   parseInline,
+  parseTerminal,
   platformIds,
   platforms,
   requiredSections,
@@ -153,12 +155,8 @@ test('the Linux guide: desktop and server halves, the command line’s own comma
     'version',
     'help',
   ];
-  const commands = texts.flatMap((text) =>
-    parseInline(text)
-      .filter((part) => part.type === 'code')
-      .map((part) => part.text),
-  );
-  assert.ok(commands.length >= 15, `${commands.length} commands`);
+  const commands = guideCommands('linux');
+  assert.ok(commands.length >= 30, `${commands.length} commands`);
   for (const command of commands) {
     const words = command.split(/\s+/);
     if (words[0] === 'asterlink') assert.ok(known.includes(words[1]), command);
@@ -170,6 +168,15 @@ test('the Linux guide: desktop and server halves, the command line’s own comma
     'asterlink login --remember',
     'asterlink autoconnect on',
     'asterlink diagnose',
+    'cat /etc/os-release',
+    'uname -m',
+    'sudo apt install ./AsterLink-*.deb',
+    'sudo dnf install ./AsterLink-*.rpm',
+    'sudo zypper install --allow-unsigned-rpm ./AsterLink-*.rpm',
+    'tar -xzf AsterLink-*.tar.gz',
+    'sudo ./install.sh',
+    'systemctl status asterlinkd',
+    'sudo usermod -aG asterlink $USER',
   ])
     assert.ok(
       commands.some((c) => c.startsWith(needed)),
@@ -178,6 +185,69 @@ test('the Linux guide: desktop and server halves, the command line’s own comma
   // The server FAQ the plan names: SSH, the cloud's internal names, no tray.
   const faq = platforms.linux.faq.map((item) => item.q).join('\n');
   for (const topic of ['SSH', '内网域名', '托盘']) assert.ok(faq.includes(topic), topic);
+});
+
+// What the guide's terminals print. After an asterlink command: the command line's own lines, as
+// the real program printed them for the same demo account (native/core/internal/linuxcli
+// guide_test.go writes the transcript); dates, amounts and the version are examples. After the
+// installer and systemctl: the tar installer's and the service unit's own words.
+const root = new URL('../../', import.meta.url);
+const read = (path) => readFileSync(new URL(path, root), 'utf8');
+const placeholders = (line) =>
+  line
+    .replace(/\d{4}-\d{2}-\d{2}/g, 'YYYY-MM-DD')
+    .replace(/\d+(\.\d+)? (B|KB|MB|GB|TB)\b/g, 'N')
+    .replace(/^AsterLink \d+\.\d+\.\d+$/, 'AsterLink X.Y.Z');
+
+test('the Linux terminals print what the programs print', () => {
+  const transcript = read('native/core/internal/linuxcli/testdata/guide-transcript.txt');
+  const printed = new Set(transcript.split('\n').map(placeholders));
+  const installer = read('apps/linux/packaging/tar/install.sh');
+  const unit = read('apps/linux/packaging/systemd/asterlinkd.service');
+  const description = unit.match(/^Description=(.+)$/m)[1];
+  let checked = 0;
+  let terminals = 0;
+  for (const section of platforms.linux.sections)
+    for (const step of section.steps) {
+      if (!step.terminal) continue;
+      terminals++;
+      const lines = parseTerminal(step.terminal);
+      assert.equal(lines[0].kind === 'command' || lines[0].kind === 'comment', true, step.title);
+      let command = '';
+      for (const line of lines) {
+        if (line.kind === 'command') command = line.text;
+        if (line.kind !== 'output') continue;
+        assert.notEqual(command, '', `${step.title}: output before any command`);
+        if (command.startsWith('asterlink ')) {
+          assert.ok(
+            printed.has(placeholders(line.text)),
+            `${step.title}: ${command} never prints “${line.text}”`,
+          );
+          checked++;
+        } else if (command.endsWith('install.sh')) {
+          assert.ok(
+            installer.includes(`echo "${line.text.replace(/\d+\.\d+\.\d+/, '$VERSION')}"`),
+            line.text,
+          );
+        } else if (command === 'systemctl status asterlinkd' && line.text.startsWith('●')) {
+          assert.equal(line.text, `● asterlinkd.service - ${description}`);
+        }
+      }
+    }
+  assert.ok(terminals >= 15 && checked >= 30, `${terminals} terminals, ${checked} lines checked`);
+  // Terminals are a Linux matter, and their output never carries an address of ours.
+  for (const id of ['windows', 'macos', 'android', 'ios'])
+    for (const section of platforms[id].sections)
+      for (const step of section.steps)
+        assert.equal(step.terminal, undefined, `${id}: ${step.title}`);
+  const output = platforms.linux.sections
+    .flatMap((section) => section.steps.flatMap((step) => parseTerminal(step.terminal ?? [])))
+    .filter((line) => line.kind === 'output')
+    .map((line) => line.text);
+  for (const line of output) {
+    assert.ok(!/https?:\/\//i.test(line), line);
+    if (line.includes('@')) assert.match(line, /demo@example\.com/, line);
+  }
 });
 
 test('no address or e-mail of ours is written into a guide', () => {

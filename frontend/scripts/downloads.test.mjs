@@ -136,7 +136,7 @@ test('a single Android file reads as before; desktop and store buttons say what 
   assert.equal(ios.hasIpa, true);
   assert.equal(ios.store, 'testflight');
   assert.equal(ios.files[0].title, 'SHA-256（IPA 文件，下载后可核对文件完整性）');
-  assert.equal(platformView(entries, 'linux').buttons[0].label, '下载 DEB（x64）');
+  assert.equal(platformView(entries, 'linux').buttons[0].label, '下载 x64 版');
 });
 
 test('the iPhone install link names only this site’s manifest route', () => {
@@ -315,6 +315,53 @@ test('redirects are never cached, indexed or sent with a referrer', () => {
   assert.equal(response.headers.get('x-robots-tag'), 'noindex');
 });
 
+test('Linux files sit under the systems they install on, Ubuntu / Debian first', () => {
+  const entries = sanitizeDownloads({
+    downloads: [
+      row('linux', 'arm64', 'deb', { app_version: '1.0.0', size_bytes: 48255264 }),
+      row('linux', 'x64', 'tar.gz', { app_version: '1.0.0' }),
+      row('linux', 'x64', 'rpm', { app_version: '1.0.0' }),
+      row('linux', 'x64', 'deb', { app_version: '1.0.0', size_bytes: 54351834 }),
+    ],
+  });
+  const view = platformView(entries, 'linux');
+  assert.deepEqual(
+    view.groups.map((g) => [g.format, g.system, g.buttons.map((b) => [b.key, b.label, b.solid])]),
+    [
+      [
+        'deb',
+        'Ubuntu / Debian',
+        [
+          ['x64/deb', '下载 x64 版（51.8 MB）', true],
+          ['arm64/deb', '下载 ARM64 版（46.0 MB）', false],
+        ],
+      ],
+      [
+        'rpm',
+        'Fedora / Rocky / AlmaLinux / openSUSE',
+        [['x64/rpm', '下载 x64 版（45.9 MB）', true]],
+      ],
+      ['tar.gz', '其他发行版', [['x64/tar.gz', '下载 x64 版（45.9 MB）', true]]],
+    ],
+  );
+  assert.ok(view.groups.every((g) => g.note.length > 0));
+  assert.deepEqual(
+    view.buttons.map((b) => b.key),
+    ['x64/deb', 'arm64/deb', 'x64/rpm', 'x64/tar.gz'],
+  );
+  assert.deepEqual(
+    view.files.map((f) => f.title),
+    [
+      'SHA-256（Ubuntu / Debian · x64）',
+      'SHA-256（Ubuntu / Debian · arm64）',
+      'SHA-256（Fedora / Rocky / AlmaLinux / openSUSE · x64）',
+      'SHA-256（其他发行版 · x64）',
+    ],
+  );
+  // Other platforms have no groups.
+  assert.deepEqual(platformView(entries, 'windows').groups, []);
+});
+
 test('Linux server commands: the site path, the hash check before the install, no pipe into a shell', () => {
   const entries = sanitizeDownloads({
     downloads: [
@@ -328,16 +375,17 @@ test('Linux server commands: the site path, the hash check before the install, n
   const commands = linuxCommands(entries, 'https://www.example.com');
   assert.deepEqual(
     commands.map((c) => c.key),
-    ['x64/deb', 'x64/tar.gz', 'arm64/rpm'],
-    'page order, AppImage (D7) and other platforms left out',
+    ['x64/deb', 'arm64/rpm', 'x64/tar.gz'],
+    'family by family (Ubuntu / Debian, the rpm family, the rest); AppImage (D7) and other platforms left out',
   );
-  const [deb, tar, rpm] = commands;
+  const [deb, rpm, tar] = commands;
   assert.deepEqual(deb.lines, [
     "curl -fL -o AsterLink-1.0.0-linux-x64.deb 'https://www.example.com/download/get/linux/x64/deb'",
     `echo '${sha(2)}  AsterLink-1.0.0-linux-x64.deb' | sha256sum -c`,
     'sudo apt install --no-install-recommends ./AsterLink-1.0.0-linux-x64.deb',
   ]);
-  assert.equal(deb.title, 'x64 · deb 包（Ubuntu、Debian）');
+  assert.equal(deb.title, 'Ubuntu / Debian · x64');
+  assert.equal(rpm.title, 'Fedora / Rocky / AlmaLinux / openSUSE · arm64');
   assert.deepEqual(rpm.lines.slice(2), [
     'sudo dnf install --setopt=install_weak_deps=False ./AsterLink-1.0.0-linux-arm64.rpm',
   ]);

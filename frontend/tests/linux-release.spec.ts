@@ -65,12 +65,40 @@ test('the Linux card: buttons, SHA-256 and the server commands on the site’s o
   await page.goto('/download');
   const linux = card(page);
   await expect(linux.getByTestId('download-version')).toHaveText('版本 1.0.0');
-  await expect(linux.getByTestId('download-button')).toHaveText([
-    '下载 DEB（x64 · 51.8 MB）',
-    '下载 RPM（x64 · 51.9 MB）',
-    '下载压缩包（x64 · 57.5 MB）',
-    '下载 DEB（ARM64 · 46.0 MB）',
+  // One heading per family of systems, in the catalogue's order; under each, one button per device.
+  const systems = linux.getByTestId('download-system');
+  await expect(systems).toHaveCount(3);
+  expect(await systems.evaluateAll((all) => all.map((e) => e.getAttribute('data-format')))).toEqual(
+    ['deb', 'rpm', 'tar.gz'],
+  );
+  await expect(systems.nth(0)).toContainText('Ubuntu / Debian');
+  await expect(systems.nth(0)).toContainText('Ubuntu 22.04 及以上、Debian 12 及以上');
+  await expect(systems.nth(1)).toContainText('Fedora / Rocky / AlmaLinux / openSUSE');
+  await expect(systems.nth(2)).toContainText('其他发行版');
+  await expect(systems.nth(0).getByTestId('download-button')).toHaveText([
+    '下载 x64 版（51.8 MB）',
+    '下载 ARM64 版（46.0 MB）',
   ]);
+  await expect(systems.nth(1).getByTestId('download-button')).toHaveText([
+    '下载 x64 版（51.9 MB）',
+  ]);
+  await expect(systems.nth(2).getByTestId('download-button')).toHaveText([
+    '下载 x64 版（57.5 MB）',
+  ]);
+  // The recommended device of each family is the filled button.
+  for (const [key, variant] of [
+    ['x64/deb', 'filled'],
+    ['arm64/deb', 'light'],
+    ['x64/rpm', 'filled'],
+    ['x64/tar.gz', 'filled'],
+  ])
+    await expect(
+      linux.locator(`[data-testid="download-button"][data-file="${key}"]`),
+    ).toHaveAttribute('data-variant', variant);
+  await expect(linux.getByTestId('download-sha').first()).toContainText(
+    'SHA-256（Ubuntu / Debian · x64）',
+  );
+  await expect(linux.getByTestId('linux-which')).toContainText('uname -m');
   await expect(linux.getByTestId('download-button').first()).toHaveAttribute(
     'href',
     '/download/get/linux/x64/deb',
@@ -156,7 +184,7 @@ path = os.path.join(sys.argv[2], sys.argv[3])
 data = open(path, 'rb').read()
 download_entry.write(sys.argv[2], [{'platform': 'linux', 'arch': 'x64', 'format': 'deb', 'app_version': '1.0.0',
     'file': sys.argv[3], 'sha256': hashlib.sha256(data).hexdigest(), 'size_bytes': len(data)}],
-    note='Linux 的 .deb、.rpm、.tar.gz 各占一条（下载后台按 平台 + 架构 + 格式 区分）。')`,
+    note='Linux 的 .deb（Ubuntu / Debian）、.rpm（Fedora / Rocky / AlmaLinux / openSUSE）、.tar.gz（其他发行版）各占一条。')`,
       join(process.cwd(), '..', 'scripts'),
       dir,
       name,
@@ -168,7 +196,7 @@ download_entry.write(sys.argv[2], [{'platform': 'linux', 'arch': 'x64', 'format'
   const entry = {
     platform: field('平台'),
     arch: field('架构'),
-    format: field('格式'),
+    system: field('适用系统'),
     version: field('版本号'),
     sha: field('SHA-256'),
     size: field('文件大小（字节）'),
@@ -176,7 +204,7 @@ download_entry.write(sys.argv[2], [{'platform': 'linux', 'arch': 'x64', 'format'
   expect(entry).toEqual({
     platform: 'linux',
     arch: 'x64',
-    format: 'deb',
+    system: 'Ubuntu / Debian（.deb）',
     version: '1.0.0',
     sha: createHash('sha256').update(bytes).digest('hex'),
     size: String(bytes.length),
@@ -210,8 +238,9 @@ download_entry.write(sys.argv[2], [{'platform': 'linux', 'arch': 'x64', 'format'
     await expect(dialog).toContainText('添加 Linux 下载');
     await dialog.getByLabel('架构', { exact: true }).click();
     await page.getByRole('option', { name: entry.arch, exact: true }).click();
-    await dialog.getByLabel('格式', { exact: true }).click();
-    await page.getByRole('option', { name: 'deb 包', exact: true }).click();
+    // Linux files are filed by the systems they install on, with the sheet's own words.
+    await dialog.getByLabel('适用系统', { exact: true }).click();
+    await page.getByRole('option', { name: entry.system, exact: true }).click();
     await dialog.getByLabel('版本号').fill(entry.version);
     await dialog.getByLabel('下载地址').fill(fileURL);
     await dialog.getByLabel('SHA-256', { exact: true }).fill(entry.sha);
@@ -227,7 +256,8 @@ download_entry.write(sys.argv[2], [{'platform': 'linux', 'arch': 'x64', 'format'
     // The website: the card now offers it, with the sheet's hash and a command on the site path.
     await page.goto('/download');
     const linux = card(page);
-    await expect(linux.getByTestId('download-button')).toHaveText(['下载 DEB（x64 · 3.0 MB）']);
+    await expect(linux.getByTestId('download-system')).toHaveText([/^Ubuntu \/ Debian/]);
+    await expect(linux.getByTestId('download-button')).toHaveText(['下载 x64 版（3.0 MB）']);
     const shown = (await linux.getByTestId('download-sha').locator('pre').innerText()).replace(
       /\s+/g,
       '',

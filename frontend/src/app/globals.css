@@ -79,6 +79,18 @@
   --al-notice-border: #e0b800;
   /* The support launcher's unread dot, ringed with the page colour. */
   --al-unread: #e03131;
+  /* The guide's terminal windows are dark in both schemes, as terminals are. */
+  --al-term-bg: #11161d;
+  --al-term-bar: #1c232c;
+  --al-term-border: #262e38;
+  --al-term-dot: #3a4552;
+  --al-term-text: #d6dde6;
+  --al-term-command: #f2f5f8;
+  --al-term-output: #9aa6b4;
+  --al-term-dim: #8b97a6;
+  --al-term-prompt: #5fd38d;
+  --al-term-comment: #e3b664;
+  --al-term-hover: #26303b;
 }
 :root[data-mantine-color-scheme='dark'] {
   --al-bg: #121a18;
@@ -2616,4 +2628,79 @@ a:focus-visible {
   font-size: 0.9em;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* A terminal window in a guide step (the Linux guide): dark in both themes, as terminals are. Long
+   lines wrap instead of widening a phone's page; each command has its own copy button. */
+.guide-terminal {
+  margin-top: 10px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--al-term-bg);
+  border: 1px solid var(--al-term-border);
+  color: var(--al-term-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.guide-terminal-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--al-term-bar);
+  border-bottom: 1px solid var(--al-term-border);
+}
+.guide-terminal-bar span {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--al-term-dot);
+}
+.guide-terminal-bar em {
+  margin-left: 6px;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--al-term-dim);
+  font-family: inherit;
+}
+.guide-terminal-body {
+  padding: 8px 12px 10px;
+}
+.guide-terminal-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-height: 1.6em;
+}
+.guide-terminal-line[data-kind='command'] {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--al-term-command);
+}
+.guide-terminal-line[data-kind='command'] code {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.guide-terminal-prompt {
+  color: var(--al-term-prompt);
+  user-select: none;
+}
+.guide-terminal-line[data-kind='output'],
+.guide-terminal-line[data-kind='more'] {
+  color: var(--al-term-output);
+}
+.guide-terminal-line[data-kind='comment'] {
+  color: var(--al-term-comment);
+}
+.guide-terminal-copy {
+  flex-shrink: 0;
+  color: var(--al-term-dim);
+}
+.guide-terminal-copy:hover {
+  color: var(--al-term-command);
+  background: var(--al-term-hover);
 }

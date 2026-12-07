@@ -80,11 +80,14 @@ var (
 	otherPeer = linuxd.Peer{PID: 4002, UID: 1001, GID: 977, Exe: linuxd.CLIPath}
 )
 
-func newRig(t *testing.T) *rig {
+func newRig(t *testing.T) *rig { return newRigWith(t, nil) }
+
+// newRigWith: account replaces the miniature API's plan and lines (nil: its defaults).
+func newRigWith(t *testing.T, account *testapi.Account) *rig {
 	t.Helper()
 	r := &rig{t: t, engine: &engine{}, logs: &bytes.Buffer{}}
 	r.peer.Store(userPeer)
-	r.api = testapi.New(testapi.Options{Password: password, ReportInterval: 1,
+	r.api = testapi.New(testapi.Options{Password: password, ReportInterval: 1, Account: account,
 		Proxy: testapi.Proxy{Server: "192.0.2.10", Port: 8388, Cipher: "aes-256-gcm", Password: "node-secret-1234"}})
 	handler := r.api.Handler()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

@@ -537,7 +537,7 @@ def main():
                            'publication on the website (U-82)', 'download console entries and website (U-83, round 8)'],
         }
         (private / 'release-info.json').write_text(json.dumps(info, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
-        download_entry.write(private, entries, note='Linux 的 .deb、.rpm、.tar.gz 各占一条（下载后台按 平台 + 架构 + 格式 区分）。')
+        download_entry.write(private, entries, note='Linux 的 .deb（Ubuntu / Debian）、.rpm（Fedora / Rocky / AlmaLinux / openSUSE）、.tar.gz（其他发行版）各占一条（下载后台按 平台 + 架构 + 适用系统 区分）。')
         release_scrub.write_private_note(private)
         required = ['THIRD_PARTY_LICENSES.txt', 'SOURCE.txt', 'dependencies.cdx.json', 'release-info.json', download_entry.NAME]
         required += [a.name for a in archives] + ([key_name] if key_name else [])

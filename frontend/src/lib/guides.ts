@@ -47,7 +47,26 @@ export type Step = {
   highlights?: Highlight[];
   /** The step that fetches the installer: the page shows the download button or the support hint. */
   download?: boolean;
+  /**
+   * A terminal window under the text (Linux): "$ x" is a command to type (with a copy button), "# x"
+   * a note on the next command, "…" lines left out, any other line what the terminal prints. What
+   * follows an asterlink command is the command line's own output (guide.test.mjs compares it with
+   * native/core/internal/linuxcli/testdata/guide-transcript.txt).
+   */
+  terminal?: string[];
 };
+
+export type TerminalLine = { kind: 'command' | 'comment' | 'output' | 'more'; text: string };
+
+/** A step's terminal lines, sorted into what is typed, the notes and what is printed. */
+export function parseTerminal(lines: string[]): TerminalLine[] {
+  return lines.map((line) => {
+    if (line.startsWith('$ ')) return { kind: 'command', text: line.slice(2) };
+    if (line.startsWith('# ')) return { kind: 'comment', text: line.slice(2) };
+    if (line === '…') return { kind: 'more', text: line };
+    return { kind: 'output', text: line };
+  });
+}
 
 export type Section = {
   id: string;
@@ -938,15 +957,18 @@ const ios: Platform = {
   ],
 };
 
-// Linux (handoff_linux.md 9.4): one guide with a desktop half and a server half. The pictures are
-// the desktop app's own preview scenes (Linux CI, gui suite); the server steps are commands, each
-// checked against the command line's help and messages (docs/linux-cli.md).
+// Linux (handoff_linux.md 9.4): one guide with a desktop half and a server half, written for someone
+// who has never used a terminal. The pictures are the desktop app's own preview scenes (Linux CI,
+// gui suite); the commands are checked against the command line's help, and what the terminal prints
+// after an asterlink command against the command line's real output (guide.test.mjs). The account in
+// the terminals is the screenshots' demo account.
+const linuxExpiry = '套餐：尊享月卡（到期时间 2027-01-15）';
 const linux: Platform = {
   id: 'linux',
   name: 'Linux',
   icon: 'linux',
   device:
-    '使用 systemd 的 64 位 Linux（x64 或 ARM64）：Ubuntu 22.04、Debian 12、Rocky / AlmaLinux 8、Fedora 及以上；桌面和服务器都可以用',
+    '使用 systemd 的 64 位 Linux（x64 或 ARM64）：Ubuntu 22.04、Debian 12、Fedora、Rocky Linux / AlmaLinux 8、openSUSE Leap 16 及以上；桌面和服务器都可以用',
   downloadKey: 'linux',
   sections: [
     {
@@ -954,12 +976,29 @@ const linux: Platform = {
       title: '适用系统',
       steps: [
         {
-          title: '确认系统满足要求',
-          body: '需要使用 systemd 的 64 位 Linux（x64 或 ARM64）：systemd 239 及以上、Linux 4.18 及以上，并有虚拟网卡设备 /dev/net/tun。安装包覆盖 Ubuntu 22.04 / 24.04、Debian 12 / 13、Rocky Linux 与 AlmaLinux 8 / 9、Fedora 和 openSUSE Leap；其他使用 systemd 的发行版可以用压缩包安装。查看方法：在终端运行 `cat /etc/os-release` 和 `uname -m`。',
+          title: '打开终端',
+          body: 'Linux 版的安装和服务器上的使用都在“终端”里输入命令完成。桌面电脑：Ubuntu、Debian 等按 **Ctrl + Alt + T**，或在应用菜单里搜索“终端”（KDE 桌面叫 Konsole）。云服务器：用云服务商网页控制台里的“远程连接”，或在自己电脑上用 SSH 工具登录服务器。',
+        },
+        {
+          title: '看懂下面的命令框',
+          body: '下文黑底的框就是终端：以 **$** 开头的行是要输入的命令（$ 本身不用输入），可以点行尾的复制按钮，在终端里按 **Ctrl + Shift + V** 粘贴（SSH 工具里一般是右键或 Ctrl + V），再按回车运行；其余的行是运行后终端显示的内容，“…”表示省略的部分。命令开头的 `sudo` 表示用管理员权限运行，会要求输入你登录电脑用的密码：**输入时屏幕上不显示任何字符**，这是正常的，输完直接按回车。',
+        },
+        {
+          title: '确认系统和架构',
+          body: '运行下面两条命令。第一条显示系统名称和版本（看 PRETTY_NAME 那一行），第二条显示架构：**x86_64** 对应 x64，**aarch64** 对应 ARM64。需要使用 systemd 的 64 位 Linux：Ubuntu 22.04 / 24.04、Debian 12 / 13、Fedora、Rocky Linux 与 AlmaLinux 8 / 9、openSUSE Leap 16；其他使用 systemd 的发行版（systemd 239、Linux 4.18 及以上，并有虚拟网卡设备 /dev/net/tun）可以用压缩包安装。',
+          terminal: [
+            '$ cat /etc/os-release',
+            'PRETTY_NAME="Ubuntu 24.04.1 LTS"',
+            'NAME="Ubuntu"',
+            'VERSION_ID="24.04"',
+            '…',
+            '$ uname -m',
+            'x86_64',
+          ],
         },
         {
           title: '桌面和服务器',
-          body: '桌面需要 X11，或带 XWayland 的 Wayland 桌面（GNOME、KDE Plasma、Xfce 等）；服务器只用命令行，不需要图形界面。不支持 32 位系统、WSL、容器内运行、没有 systemd 的系统（如 Alpine）和 CentOS 7。',
+          body: '桌面需要 X11，或带 XWayland 的 Wayland 桌面（GNOME、KDE Plasma、Xfce 等），有窗口界面；服务器只用命令行，不需要图形界面。不支持 32 位系统、WSL、容器内运行、没有 systemd 的系统（如 Alpine）和 CentOS 7。',
         },
       ],
     },
@@ -969,28 +1008,60 @@ const linux: Platform = {
       steps: [
         {
           title: '选择安装包',
-          body: 'Ubuntu、Debian 选 deb 包；Rocky、AlmaLinux、Fedora、openSUSE 选 rpm 包；其他发行版选压缩包。大多数电脑和云服务器选 x64，ARM 机器选 ARM64。下载页列出安装包时可直接下载；没有列出时，请联系客服获取。',
+          body: '在[下载页](/download)的 Linux 卡片里，按上一步看到的系统选：Ubuntu、Debian 选“Ubuntu / Debian”（.deb）；Fedora、Rocky Linux、AlmaLinux、openSUSE 选“Fedora / Rocky / AlmaLinux / openSUSE”（.rpm）；其他发行版选“其他发行版”（.tar.gz 压缩包）。再按架构选 x64 或 ARM64。浏览器下载的文件默认保存在“下载”文件夹。下载页没有列出安装包时，请联系客服获取。',
           download: true,
         },
         {
-          title: '桌面：安装',
-          body: '在下载目录打开终端，运行 `sudo apt install ./文件名.deb` 或 `sudo dnf install ./文件名.rpm`（openSUSE 用 `sudo zypper install ./文件名.rpm`）。安装时会一并装上界面需要的图形库和中文字体，并启动后台服务。装好后从应用菜单打开 AsterLink。',
+          title: '桌面：Ubuntu / Debian 安装 deb 包',
+          body: '打开终端，先进入下载文件夹：中文系统运行 `cd ~/下载`，英文系统运行 `cd ~/Downloads`。用 `ls AsterLink-*` 确认能看到安装包，再运行安装命令（开头的 `./` 不能省略）。输入密码后，如果询问是否继续，输入 **y** 再按回车。安装会一并装上界面需要的图形库和中文字体，并启动后台服务。',
+          terminal: [
+            '$ cd ~/下载',
+            '$ ls AsterLink-*',
+            'AsterLink-1.0.0-linux-x64.deb',
+            '$ sudo apt install ./AsterLink-*.deb',
+          ],
         },
         {
-          title: '服务器：用命令下载',
-          body: '服务器上没有浏览器时，在电脑上打开[下载页](/download)，复制 Linux 卡片里“服务器上用命令下载安装”的命令，到服务器的终端逐行运行：先下载，再核对 SHA-256（显示“成功”或“OK”才继续），最后安装。命令里的地址始终指向当前版本。',
+          title: '桌面：Fedora / Rocky / AlmaLinux / openSUSE 安装 rpm 包',
+          body: '同样先进入下载文件夹，再按系统运行其中一条安装命令，询问是否继续时输入 **y** 再按回车。Fedora、Rocky Linux、AlmaLinux 用 dnf；openSUSE 用 zypper，并且要带上 `--allow-unsigned-rpm`。',
+          terminal: [
+            '$ cd ~/下载',
+            '# Fedora、Rocky Linux、AlmaLinux：',
+            '$ sudo dnf install ./AsterLink-*.rpm',
+            '# openSUSE：',
+            '$ sudo zypper install --allow-unsigned-rpm ./AsterLink-*.rpm',
+          ],
+        },
+        {
+          title: '其他发行版：用压缩包安装',
+          body: '进入下载文件夹，先解压，再进入解压出的文件夹运行安装脚本。脚本会先检查 systemd、系统版本和虚拟网卡设备，不满足时说明原因并退出，不改动系统；看到“已安装，后台服务已启动”就装好了。以后再运行新版本的脚本就是升级。',
+          terminal: [
+            '$ cd ~/下载',
+            '$ tar -xzf AsterLink-*.tar.gz',
+            '$ cd AsterLink-*/',
+            '$ sudo ./install.sh',
+            'AsterLink 1.0.0 已安装，后台服务已启动。',
+            '…',
+          ],
+        },
+        {
+          title: '服务器：用命令下载安装',
+          body: '服务器上没有浏览器时，在自己电脑上打开[下载页](/download)，在 Linux 卡片的“服务器上用命令下载安装”里，复制与服务器系统、架构对应的命令，到服务器的终端里逐行运行：先下载，再核对 SHA-256（显示“成功”或“OK”才继续），最后安装。命令里的地址始终指向当前版本。',
         },
         {
           title: '服务器：不装桌面组件',
-          body: '复制的命令已经去掉推荐的图形库和字体：deb 是 `sudo apt install --no-install-recommends ./文件名.deb`，rpm 是 `sudo dnf install --setopt=install_weak_deps=False ./文件名.rpm`（openSUSE 用 `sudo zypper install --no-recommends ./文件名.rpm`），只装 AsterLink 本身。',
-        },
-        {
-          title: '压缩包安装',
-          body: '解压后运行文件夹里的 `sudo ./install.sh`。脚本会先检查 systemd、系统版本和虚拟网卡设备，不满足时说明原因并退出，不改动系统；再次运行就是升级。',
+          body: '下载页复制的命令已经去掉推荐的图形库和字体，只装 AsterLink 本身：deb 用 `sudo apt install --no-install-recommends ./文件名.deb`，rpm 用 `sudo dnf install --setopt=install_weak_deps=False ./文件名.rpm`，openSUSE 用 `sudo zypper install --no-recommends --allow-unsigned-rpm ./文件名.rpm`。',
         },
         {
           title: '确认后台服务在运行',
-          body: '运行 `systemctl status asterlinkd`，看到 active (running) 即可。桌面的登录页如果出现“后台服务未运行”①，点“复制命令”②，在终端运行复制的命令，再点“重新检测”③。',
+          body: '运行 `systemctl status asterlinkd`，看到 **active (running)** 就说明装好了，按 q 退出查看。桌面的登录页如果出现“后台服务未运行”①，点“复制命令”②，在终端运行复制的命令，再点“重新检测”③。',
+          terminal: [
+            '$ systemctl status asterlinkd',
+            '● asterlinkd.service - AsterLink 后台服务',
+            '     Loaded: loaded (/usr/lib/systemd/system/asterlinkd.service; enabled; …)',
+            '     Active: active (running) since …',
+            '…',
+          ],
           shot: 'linux/login-service-start',
           highlights: [
             { n: 1, rect: [58.2, 18.6, 30.0, 6.0] },
@@ -999,6 +1070,10 @@ const linux: Platform = {
           ],
         },
       ],
+      note: {
+        kind: 'tip',
+        text: '下载文件夹里只留一个 AsterLink 安装包，命令里的 * 才会只匹配到它；也可以把 * 换成完整的文件名。',
+      },
     },
     {
       id: 'authorize',
@@ -1009,8 +1084,15 @@ const linux: Platform = {
           body: '在本机桌面登录的用户，从应用菜单打开 AsterLink 就能使用，不需要输入管理员密码。root 用户始终可以使用。',
         },
         {
-          title: '通过 SSH 使用要先加入用户组',
-          body: '非 root 用户通过 SSH 使用命令行时，需要加入 asterlink 用户组：运行 `sudo usermod -aG asterlink 用户名`，然后退出并重新登录 SSH 才生效。',
+          title: '服务器：把用户加入 asterlink 用户组',
+          body: '非 root 用户通过 SSH 使用命令行时，需要先加入 asterlink 用户组。运行下面的命令（`$USER` 会自动换成当前用户名，也可以写成具体的用户名），然后运行 `exit` 退出，再重新登录 SSH 才生效。重新登录后运行 `groups`，看到其中有 asterlink 即可。',
+          terminal: [
+            '$ sudo usermod -aG asterlink $USER',
+            '$ exit',
+            '# 重新登录 SSH 后：',
+            '$ groups',
+            'ubuntu adm sudo asterlink',
+          ],
         },
         {
           title: '看到“当前用户无权使用 AsterLink”',
@@ -1047,7 +1129,18 @@ const linux: Platform = {
         },
         {
           title: '服务器：命令行登录',
-          body: '运行 `asterlink login`，按提示输入邮箱和密码（输入密码时不显示）。在脚本里可以用 `asterlink login --email 邮箱 --password-stdin` 从标准输入读取密码；命令里不能直接写密码。',
+          body: '运行 `asterlink login`，在“邮箱:”后面输入网站注册时的邮箱，按回车；在“密码:”后面输入密码，按回车（输入密码时不显示字符）。看到“登录成功”和你的套餐就登录好了。',
+          terminal: [
+            '$ asterlink login',
+            '邮箱: demo@example.com',
+            '密码: ',
+            '登录成功：demo@example.com',
+            linuxExpiry,
+          ],
+        },
+        {
+          title: '服务器：在脚本里登录',
+          body: '写脚本时可以用 `asterlink login --email 邮箱 --password-stdin`，从标准输入读取密码。命令里不能直接写密码，以免被其他用户在进程列表或命令历史里看到。',
         },
       ],
       note: {
@@ -1071,7 +1164,16 @@ const linux: Platform = {
         },
         {
           title: '服务器：查看并选择线路',
-          body: '运行 `asterlink nodes` 查看线路列表：序号、名称、地区、专线或普通线路和线路倍率，`*` 标出当前线路。再用 `asterlink use 2` 按序号选择，也可以写线路名称。',
+          body: '运行 `asterlink nodes` 查看线路列表：每行依次是序号、名称、地区、专线或普通线路和线路倍率，`*` 标出当前线路。再运行 `asterlink use` 加序号选择线路，例如 `asterlink use 1`；也可以写线路名称，名称里有空格时要加引号，例如 `asterlink use "东京专线 01"`。',
+          terminal: [
+            '$ asterlink nodes',
+            '   1  东京专线 01  日本 · 东京  专线  线路倍率 1×',
+            '   2  新加坡专线 02  新加坡  专线  线路倍率 1×',
+            '   3  香港直连 01  中国香港  普通线路  线路倍率 0.5×',
+            '（* 为当前线路；使用 asterlink use <序号或名称> 选择线路）',
+            '$ asterlink use 1',
+            '已选择线路：东京专线 01（专线，线路倍率 1×）',
+          ],
         },
         {
           title: '看懂线路倍率',
@@ -1109,7 +1211,13 @@ const linux: Platform = {
         },
         {
           title: '服务器：连接与断开',
-          body: '运行 `asterlink connect`，显示“已连接”即成功；`asterlink disconnect` 断开。`asterlink status` 查看连接状态、当前线路、本次用量和速度，加 `--watch` 每 2 秒刷新一次。',
+          body: '选好线路后运行 `asterlink connect`，显示“已连接”就成功了；不用时运行 `asterlink disconnect` 断开。连接会一直保持，关掉终端或断开 SSH 也不影响。',
+          terminal: [
+            '$ asterlink connect',
+            '已连接：东京专线 01',
+            '$ asterlink disconnect',
+            '已断开连接',
+          ],
         },
       ],
       note: {
@@ -1132,7 +1240,19 @@ const linux: Platform = {
         },
         {
           title: '服务器：查看状态',
-          body: '`asterlink status` 显示账号、套餐与到期时间、剩余流量（已确认的部分；与估算不同时两者都显示），以及本次的上传、下载和当前速度。',
+          body: '`asterlink status` 显示账号、套餐与到期时间、剩余流量（已确认的部分；与估算不同时两者都显示）、连接状态和当前线路，以及本次的上传、下载和当前速度。加 `--watch` 每 2 秒刷新一次，按 Ctrl + C 退出。',
+          terminal: [
+            '$ asterlink status',
+            '账号：demo@example.com',
+            linuxExpiry,
+            '剩余流量：137.50 GB（已确认）',
+            '连接状态：已连接',
+            '当前线路：东京专线 01（日本 · 东京，专线，线路倍率 1×）',
+            '本次用量：上传 12.40 MB，下载 356.80 MB',
+            '当前速度：上传 8.20 KB/s，下载 1.35 MB/s',
+            '记住账号：未开启',
+            '开机自动连接：未开启',
+          ],
         },
         {
           title: '续费与升级',
@@ -1167,6 +1287,7 @@ const linux: Platform = {
         {
           title: '窗口的登录与命令行的登录',
           body: '在窗口里登录的，退出 AsterLink、注销桌面或关机时自动结算并退出登录。用命令行登录的会一直保持，直到运行 `asterlink logout`、停止后台服务或关机。',
+          terminal: ['$ asterlink logout', '已退出登录'],
         },
         {
           title: '命令行登录后打开窗口',
@@ -1181,11 +1302,36 @@ const linux: Platform = {
       steps: [
         {
           title: '记住账号',
-          body: '用 `asterlink login --remember` 登录。登录有效期（默认 12 小时）到了会自动用记住的密码重新登录一次，并重新连接原来的线路，期间会断开约数秒。密码只在服务器接受后才保存，保存在只有 root 能读的文件里，系统支持时还会用本机密钥加密。',
+          body: '用 `asterlink login --remember` 登录，按提示输入邮箱和密码。登录有效期（默认 12 小时）到了会自动用记住的密码重新登录一次，并重新连接原来的线路，期间会断开约数秒。密码只在服务器接受后才保存，保存在只有 root 能读的文件里，系统支持时还会用本机密钥加密。',
+          terminal: [
+            '$ asterlink login --remember',
+            '邮箱: demo@example.com',
+            '密码: ',
+            '登录成功：demo@example.com',
+            linuxExpiry,
+            '已记住账号：登录到期后将自动重新登录。可执行 asterlink autoconnect on 开启开机自动连接。',
+          ],
         },
         {
           title: '开机自动连接',
-          body: '记住账号后运行 `asterlink autoconnect on`。之后后台服务每次启动（开机、升级、重启服务）都会自动登录并连接上次使用的线路；`asterlink autoconnect off` 关闭。`asterlink status` 里能看到两项是否开启。',
+          body: '记住账号后，先选择线路并连接一次，再运行 `asterlink autoconnect on`。之后后台服务每次启动（开机、升级、重启服务）都会自动登录并连接上次使用的线路。`asterlink status` 的最后两行显示两项都已开启。',
+          terminal: [
+            '$ asterlink use 1',
+            '已选择线路：东京专线 01（专线，线路倍率 1×）',
+            '$ asterlink connect',
+            '已连接：东京专线 01',
+            '$ asterlink autoconnect on',
+            '开机自动连接已开启：后台服务启动后将自动登录并连接上次使用的线路',
+            '$ asterlink status',
+            '…',
+            '记住账号：已开启（…）',
+            '开机自动连接：已开启',
+          ],
+        },
+        {
+          title: '关闭开机自动连接',
+          body: '运行 `asterlink autoconnect off`。记住的账号仍然保留；连记住的账号一起清除，运行 `asterlink logout`。',
+          terminal: ['$ asterlink autoconnect off', '开机自动连接已关闭'],
         },
         {
           title: '密码改了以后',
@@ -1212,6 +1358,7 @@ const linux: Platform = {
         {
           title: '用诊断命令排查',
           body: '遇到问题先运行 `asterlink diagnose`。它会检查运行权限、虚拟网卡、系统版本、网络过滤支持、其他网络加速工具、物理网络、DNS 设置和防火墙，并输出可以发给客服的诊断信息，其中不含密码和邮箱。',
+          terminal: ['$ asterlink diagnose'],
         },
       ],
       note: {
@@ -1224,13 +1371,39 @@ const linux: Platform = {
       title: '升级与卸载',
       steps: [
         {
+          title: '查看当前版本',
+          body: '运行 `asterlink version`；桌面也可以在“账户”页看到版本信息。',
+          terminal: ['$ asterlink version', 'AsterLink 1.0.0'],
+        },
+        {
           title: '升级',
-          body: '下载新版本，用安装时的同一种方式再装一次即可（例如 `sudo apt install ./新文件名.deb`），记住的账号会保留。后台服务会自动重启，开启了开机自动连接的机器会重新连接。打开着的窗口会显示“AsterLink 已更新”，点“重新打开”即可。',
+          body: '从下载页下载新版本，先删掉下载文件夹里的旧安装包，再用安装时的同一条命令装一次即可，记住的账号会保留。后台服务会自动重启，开启了开机自动连接的机器会重新连接。打开着的窗口会显示“AsterLink 已更新”，点“重新打开”即可。',
+          terminal: [
+            '# Ubuntu / Debian：',
+            '$ sudo apt install ./AsterLink-*.deb',
+            '# Fedora、Rocky Linux、AlmaLinux：',
+            '$ sudo dnf install ./AsterLink-*.rpm',
+            '# openSUSE：',
+            '$ sudo zypper install --allow-unsigned-rpm ./AsterLink-*.rpm',
+            '# 压缩包：解压新版本后，在解压出的文件夹里',
+            '$ sudo ./install.sh',
+          ],
           shot: 'linux/updated',
         },
         {
           title: '卸载',
-          body: 'deb：`sudo apt remove asterlink` 卸载并保留记住的账号和设备标识，`sudo apt purge asterlink` 一并删除。rpm：`sudo dnf remove asterlink`（openSUSE 用 `sudo zypper remove asterlink`）会同时删除这些数据。压缩包：运行 `sudo /usr/libexec/asterlink/uninstall.sh`，加 `--purge` 一并删除。卸载时会先断开连接，把网络恢复到连接之前的样子。',
+          body: '按安装方式运行对应的命令。卸载时会先断开连接，把网络恢复到连接之前的样子。deb 的 `remove` 会保留记住的账号和设备标识，`purge` 一并删除；rpm 卸载会同时删除这些数据；压缩包的卸载脚本加 `--purge` 一并删除。',
+          terminal: [
+            '# Ubuntu / Debian（保留数据 / 一并删除）：',
+            '$ sudo apt remove asterlink',
+            '$ sudo apt purge asterlink',
+            '# Fedora、Rocky Linux、AlmaLinux：',
+            '$ sudo dnf remove asterlink',
+            '# openSUSE：',
+            '$ sudo zypper remove asterlink',
+            '# 压缩包：',
+            '$ sudo /usr/libexec/asterlink/uninstall.sh',
+          ],
         },
         {
           title: '各用户自己的设置',
@@ -1245,6 +1418,18 @@ const linux: Platform = {
   ],
   faq: [
     {
+      q: '输入 sudo 的密码时屏幕上什么都没有，是卡住了吗？',
+      a: '没有卡住。Linux 输入密码时不显示任何字符，照常输完按回车即可；提示密码不对时再输一次。',
+    },
+    {
+      q: '提示“AsterLink 后台服务未运行”怎么办？',
+      a: '运行 `sudo systemctl start asterlinkd` 启动后台服务，再重新运行刚才的命令；桌面上点“重新检测”。仍然不行时，用 `systemctl status asterlinkd` 查看原因。',
+    },
+    {
+      q: '提示找不到 asterlink 命令（command not found）怎么办？',
+      a: '说明还没装好：回到“第一步 下载安装”重新运行安装命令，留意安装过程中有没有报错。装好后命令在 /usr/bin/asterlink，无需重启。',
+    },
+    {
       q: '在远程服务器上连接，会断开 SSH 吗？',
       a: '不会。外部访问本机的连接按原路返回，连接、使用和断开的过程中 SSH 都保持不断。稳妥起见，第一次使用时仍建议在云服务商的网页控制台里留一个备用终端。',
     },
@@ -1258,7 +1443,7 @@ const linux: Platform = {
     },
     {
       q: '提示“本机的另一位用户正在使用 AsterLink”怎么办？',
-      a: '同一时间只有一个登录。等对方退出登录，或由 root 运行 `asterlink logout` 结束它，再重新登录。',
+      a: '同一时间只有一个登录。等对方退出登录，或由 root 运行 `sudo asterlink logout` 结束它，再重新登录。',
     },
     {
       q: '提示“检测到其他网络加速工具正在运行”怎么办？',
@@ -1340,10 +1525,29 @@ export function guideTexts(id: PlatformId): string[] {
   for (const section of platform.sections) {
     texts.push(section.title);
     if (section.note) texts.push(section.note.text);
-    for (const step of section.steps) texts.push(step.title, step.body);
+    for (const step of section.steps) {
+      texts.push(step.title, step.body);
+      // The commands and notes of a terminal are ours; what it prints is the program's.
+      for (const line of parseTerminal(step.terminal ?? []))
+        if (line.kind === 'command' || line.kind === 'comment') texts.push(line.text);
+    }
   }
   for (const item of faqFor(id)) texts.push(item.q, item.a);
   return texts;
+}
+
+/** Every command a platform's guide writes: the `…` in its texts and the "$ …" of its terminals. */
+export function guideCommands(id: PlatformId): string[] {
+  const commands = guideTexts(id).flatMap((text) =>
+    parseInline(text)
+      .filter((part) => part.type === 'code')
+      .map((part) => part.text),
+  );
+  for (const section of platforms[id].sections)
+    for (const step of section.steps)
+      for (const line of parseTerminal(step.terminal ?? []))
+        if (line.kind === 'command') commands.push(line.text);
+  return commands;
 }
 
 /** The circled numbers ①–⑨ a text names, in ascending order (they point at a picture's marks). */

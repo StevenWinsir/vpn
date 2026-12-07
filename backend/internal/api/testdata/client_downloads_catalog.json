@@ -23,7 +23,13 @@
     {
       "platform": "linux",
       "archs": ["x64", "arm64"],
-      "formats": ["appimage", "deb", "rpm", "tar.gz"]
+      "formats": ["deb", "rpm", "tar.gz", "appimage"],
+      "systems": {
+        "appimage": "其他发行版（AppImage）",
+        "deb": "Ubuntu / Debian",
+        "rpm": "Fedora / Rocky / AlmaLinux / openSUSE",
+        "tar.gz": "其他发行版"
+      }
     }
   ],
   "suffixes": {

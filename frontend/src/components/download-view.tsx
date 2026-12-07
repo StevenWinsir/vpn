@@ -32,6 +32,7 @@ import {
   linuxCommands,
   platformOrder,
   platformView,
+  type DownloadButton,
   type DownloadState,
   type PlatformId,
   type PlatformView,
@@ -165,6 +166,45 @@ function LinuxCommands({ state }: { state: DownloadState }) {
   );
 }
 
+function DownloadLink({
+  b,
+  platform,
+  origin,
+}: {
+  b: DownloadButton;
+  platform: PlatformId;
+  origin: string | null;
+}) {
+  return (
+    <Group gap={6} align="center" maw="100%">
+      <Button
+        component="a"
+        href={b.ios ? (origin ? iosInstallLink(origin) : `#${platform}`) : b.href}
+        // Crawlers stay off the file redirects (handoff_seo.md D10).
+        rel="nofollow"
+        variant={b.solid ? 'filled' : 'light'}
+        leftSection={<IconDownload size={18} />}
+        size="md"
+        data-testid="download-button"
+        data-file={b.key}
+        // Long labels wrap on a phone instead of being cut off (handoff_download.md DL3-11).
+        styles={{
+          root: { maxWidth: '100%', height: 'auto', minHeight: 42, paddingBlock: 8 },
+          inner: { height: 'auto' },
+          label: { whiteSpace: 'normal', overflow: 'visible', lineHeight: 1.4 },
+        }}
+      >
+        {b.label}
+      </Button>
+      {b.version ? (
+        <Text size="sm" c="dimmed" data-testid="download-button-version">
+          版本 {b.version}
+        </Text>
+      ) : null}
+    </Group>
+  );
+}
+
 function PlatformCard({ state, view }: { state: DownloadState; view: PlatformView }) {
   const card = cards[view.platform];
   const Icon = card.icon;
@@ -202,36 +242,33 @@ function PlatformCard({ state, view }: { state: DownloadState; view: PlatformVie
 
       {view.buttons.length > 0 ? (
         <Stack gap="md" mt="lg">
-          <Group gap="sm" align="center">
-            {view.buttons.map((b) => (
-              <Group key={b.key} gap={6} align="center" maw="100%">
-                <Button
-                  component="a"
-                  href={b.ios ? (origin ? iosInstallLink(origin) : `#${view.platform}`) : b.href}
-                  // Crawlers stay off the file redirects (handoff_seo.md D10).
-                  rel="nofollow"
-                  variant={b.solid ? 'filled' : 'light'}
-                  leftSection={<IconDownload size={18} />}
-                  size="md"
-                  data-testid="download-button"
-                  data-file={b.key}
-                  // Long labels wrap on a phone instead of being cut off (handoff_download.md DL3-11).
-                  styles={{
-                    root: { maxWidth: '100%', height: 'auto', minHeight: 42, paddingBlock: 8 },
-                    inner: { height: 'auto' },
-                    label: { whiteSpace: 'normal', overflow: 'visible', lineHeight: 1.4 },
-                  }}
-                >
-                  {b.label}
-                </Button>
-                {b.version ? (
-                  <Text size="sm" c="dimmed" data-testid="download-button-version">
-                    版本 {b.version}
+          {view.groups.length > 0 ? (
+            <>
+              {view.groups.map((g) => (
+                <div key={g.format} data-testid="download-system" data-format={g.format}>
+                  <Text fw={600}>{g.system}</Text>
+                  <Text size="sm" c="dimmed" mb={8}>
+                    {g.note}
                   </Text>
-                ) : null}
-              </Group>
-            ))}
-          </Group>
+                  <Group gap="sm" align="center">
+                    {g.buttons.map((b) => (
+                      <DownloadLink key={b.key} b={b} platform={view.platform} origin={origin} />
+                    ))}
+                  </Group>
+                </div>
+              ))}
+              <Text size="sm" c="dimmed" data-testid="linux-which">
+                不知道选哪个？在终端运行 <Code>cat /etc/os-release</Code> 看系统名称，运行{' '}
+                <Code>uname -m</Code> 看架构：显示 x86_64 选 x64，显示 aarch64 选 ARM64。
+              </Text>
+            </>
+          ) : (
+            <Group gap="sm" align="center">
+              {view.buttons.map((b) => (
+                <DownloadLink key={b.key} b={b} platform={view.platform} origin={origin} />
+              ))}
+            </Group>
+          )}
           {view.hasIpa ? (
             <Text size="sm" c="dimmed">
               请用 iPhone 上的 Safari 打开本页并点击“在 iPhone
@@ -410,11 +447,14 @@ export function DownloadView({ state }: { state: DownloadState }) {
 
         <HowTo title="Linux 安装、升级与卸载" guide="linux">
           <List.Item>
-            桌面：Ubuntu、Debian 下载 deb 包，Rocky、AlmaLinux、Fedora、openSUSE 下载 rpm
-            包，用系统的软件安装工具或
-            <Code>sudo apt install ./文件名.deb</Code>、<Code>sudo dnf install ./文件名.rpm</Code>
-            安装，然后从应用菜单打开 AsterLink。其他使用 systemd 的发行版下载压缩包，解压后运行
-            <Code>sudo ./install.sh</Code>。
+            桌面：在 Linux 卡片里按自己的系统选安装包——Ubuntu / Debian 下载 deb 包，Fedora / Rocky /
+            AlmaLinux / openSUSE 下载 rpm 包，在下载目录打开终端运行{' '}
+            <Code>sudo apt install ./AsterLink-*.deb</Code>、
+            <Code>sudo dnf install ./AsterLink-*.rpm</Code> 或{' '}
+            <Code>sudo zypper install --allow-unsigned-rpm ./AsterLink-*.rpm</Code>
+            ，然后从应用菜单打开 AsterLink。其他使用 systemd
+            的发行版下载压缩包，解压后运行文件夹里的 <Code>sudo ./install.sh</Code>
+            。每一步的截图和命令见使用教程。
           </List.Item>
           <List.Item>
             服务器：用上方 Linux 卡片里的命令下载、核对并安装，然后用 <Code>asterlink login</Code>{' '}

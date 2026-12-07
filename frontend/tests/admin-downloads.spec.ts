@@ -181,7 +181,7 @@ test('client downloads: add per platform, choices, checks, edit, conflict, publi
     platform: 'linux',
     name: 'Linux',
     version: '1.2.3',
-    url: 'https://downloads.example.test/AsterLink-1.2.3-x86_64.AppImage',
+    url: 'https://downloads.example.test/AsterLink-1.2.3-linux-x64.deb',
     sha: sha(0x05),
   });
   for (const variant of [
@@ -189,7 +189,7 @@ test('client downloads: add per platform, choices, checks, edit, conflict, publi
     'macos/arm64/dmg',
     'android/arm64-v8a/apk',
     'ios/arm64/ipa',
-    'linux/x64/appimage',
+    'linux/x64/deb',
   ]) {
     await expect(row(page, variant)).toBeVisible();
     await expect(row(page, variant)).toContainText('未上架');
@@ -292,13 +292,42 @@ test('client downloads: add per platform, choices, checks, edit, conflict, publi
   await expect(toast(page, '已下架')).toBeVisible();
   await expect(win).toContainText('未上架');
 
-  await page.getByRole('button', { name: '删除 Linux · x64 · AppImage' }).click();
+  // Linux files are filed by the systems they install on: the column, the field and its choices
+  // name them, and an address of the other family is refused with the system's name.
+  await expect(group(page, 'linux').getByRole('columnheader', { name: '适用系统' })).toBeVisible();
+  await expect(row(page, 'linux/x64/deb')).toContainText('Ubuntu / Debian（.deb）');
+  await page.getByRole('button', { name: '添加 Linux' }).click();
+  const linuxEditor = editor(page);
+  await expect(linuxEditor.getByLabel('适用系统', { exact: true })).toHaveValue(
+    'Fedora / Rocky / AlmaLinux / openSUSE（.rpm）',
+  );
+  await linuxEditor.getByLabel('适用系统', { exact: true }).click();
+  await expect(
+    page.getByRole('option', { name: 'Ubuntu / Debian（.deb）（已添加）' }),
+  ).toHaveAttribute('data-combobox-disabled', 'true');
+  await expect(
+    page.getByRole('option', { name: '其他发行版（.tar.gz）', exact: true }),
+  ).toBeVisible();
+  await page.getByRole('option', { name: 'Fedora / Rocky / AlmaLinux / openSUSE（.rpm）' }).click();
+  await linuxEditor.getByLabel('版本号').fill('1.2.3');
+  await linuxEditor
+    .getByLabel('下载地址')
+    .fill('https://downloads.example.test/AsterLink-1.2.3-linux-x64.deb');
+  await linuxEditor.getByLabel('SHA-256', { exact: true }).fill(sha(0x06));
+  await linuxEditor.getByRole('button', { name: '保存' }).click();
+  await expect(linuxEditor).toContainText(
+    '与所选系统（Fedora / Rocky / AlmaLinux / openSUSE）的安装包一致',
+  );
+  await linuxEditor.getByRole('button', { name: '取消' }).click();
+  await expect(linuxEditor).toBeHidden();
+
+  await page.getByRole('button', { name: '删除 Linux · x64 · Ubuntu / Debian（.deb）' }).click();
   const confirm = page.getByRole('dialog', { name: '删除下载条目' });
-  await expect(confirm).toContainText('Linux · x64 · AppImage');
+  await expect(confirm).toContainText('Linux · x64 · Ubuntu / Debian（.deb）');
   await expect(confirm).toContainText('1.2.3');
   await confirm.getByRole('button', { name: '确认删除' }).click();
   await expect(toast(page, '已删除')).toBeVisible();
-  await expect(row(page, 'linux/x64/appimage')).toHaveCount(0);
+  await expect(row(page, 'linux/x64/deb')).toHaveCount(0);
   await expect(group(page, 'linux').getByTestId('download-empty')).toBeVisible();
 });
 

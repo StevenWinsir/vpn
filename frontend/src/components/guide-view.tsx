@@ -5,11 +5,13 @@ import { useState } from 'react';
 import { useReducedMotion } from '@mantine/hooks';
 import {
   Accordion,
+  ActionIcon,
   Alert,
   Anchor,
   Button,
   Code,
   Container,
+  CopyButton,
   Group,
   Modal,
   Paper,
@@ -23,6 +25,8 @@ import {
   IconBrandApple,
   IconBrandWindows,
   IconBulb,
+  IconCheck,
+  IconCopy,
   IconDeviceMobile,
   IconDownload,
   IconHeadset,
@@ -41,6 +45,7 @@ import {
   faqFor,
   guidePath,
   parseInline,
+  parseTerminal,
   platformIds,
   platforms,
   type GuideDownloads,
@@ -206,6 +211,56 @@ function Shot({ image, step }: { image: GuideImage; step: Step }) {
   );
 }
 
+/**
+ * A terminal window (the Linux guide): the commands to type, each with its own copy button, and what
+ * the terminal prints, dimmed. The "$" prompt is drawn, never copied.
+ */
+function Terminal({ lines }: { lines: string[] }) {
+  return (
+    <div className="guide-terminal" data-testid="guide-terminal">
+      <div className="guide-terminal-bar" aria-hidden>
+        <span />
+        <span />
+        <span />
+        <em>终端</em>
+      </div>
+      <div className="guide-terminal-body">
+        {parseTerminal(lines).map((line, index) => {
+          if (line.kind === 'command')
+            return (
+              <div key={index} className="guide-terminal-line" data-kind="command">
+                <span className="guide-terminal-prompt" aria-hidden>
+                  $
+                </span>
+                <code data-testid="guide-terminal-command">{line.text}</code>
+                <CopyButton value={line.text}>
+                  {({ copied, copy }) => (
+                    <ActionIcon
+                      size="sm"
+                      variant="subtle"
+                      color="gray"
+                      className="guide-terminal-copy"
+                      onClick={copy}
+                      aria-label={copied ? '已复制' : `复制命令 ${line.text}`}
+                      title={copied ? '已复制' : '复制命令'}
+                    >
+                      {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
+                    </ActionIcon>
+                  )}
+                </CopyButton>
+              </div>
+            );
+          return (
+            <div key={index} className="guide-terminal-line" data-kind={line.kind}>
+              {line.kind === 'comment' ? `# ${line.text}` : line.text}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function StepItem({
   step,
   index,
@@ -232,6 +287,7 @@ function StepItem({
           <Text mt={4} size="sm" className="guide-text">
             <Rich text={step.body} />
           </Text>
+          {step.terminal ? <Terminal lines={step.terminal} /> : null}
           {step.download ? <DownloadAction id={id} downloads={downloads} /> : null}
         </div>
         {image ? <Shot image={image} step={step} /> : null}
@@ -424,11 +480,28 @@ export function GuideView({ id, downloads }: { id: PlatformId; downloads: GuideD
                   <Text size="sm" mt={2}>
                     {platform.device}
                   </Text>
-                  <Text size="sm" c="dimmed" mt="xs">
-                    <Rich text={platform.sections[0].steps[0].body} />
-                  </Text>
+                  {platform.sections[0].steps.length === 1 ? (
+                    <Text size="sm" c="dimmed" mt="xs">
+                      <Rich text={platform.sections[0].steps[0].body} />
+                    </Text>
+                  ) : null}
                 </div>
               </Group>
+              {/* Linux starts with several steps (opening a terminal, checking the system): all of
+                  them, numbered like any other section's. */}
+              {platform.sections[0].steps.length > 1 ? (
+                <ol className="guide-steps">
+                  {platform.sections[0].steps.map((step, index) => (
+                    <StepItem
+                      key={step.title}
+                      step={step}
+                      index={index}
+                      id={id}
+                      downloads={downloads}
+                    />
+                  ))}
+                </ol>
+              ) : null}
             </Paper>
             {platform.sections
               .filter((section) => section.id !== 'device')

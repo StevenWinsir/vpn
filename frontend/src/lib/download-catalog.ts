@@ -4,7 +4,13 @@
 // suffixes, the store hosts) comes from the API; the backend's snapshot in
 // backend/internal/api/testdata/client_downloads_catalog.json is what the tests compare against.
 
-export type CatalogPlatform = { platform: string; archs: string[]; formats: string[] };
+export type CatalogPlatform = {
+  platform: string;
+  archs: string[];
+  formats: string[];
+  /** Linux: the distributions each format installs on ("deb" → "Ubuntu / Debian"). */
+  systems?: Record<string, string>;
+};
 export type Catalog = {
   platforms: CatalogPlatform[];
   suffixes: Record<string, string>;
@@ -62,7 +68,17 @@ export const downloadCatalog: Catalog = {
       formats: ['apk'],
     },
     { platform: 'ios', archs: ['arm64'], formats: ['ipa', 'app_store', 'testflight'] },
-    { platform: 'linux', archs: ['x64', 'arm64'], formats: ['appimage', 'deb', 'rpm', 'tar.gz'] },
+    {
+      platform: 'linux',
+      archs: ['x64', 'arm64'],
+      formats: ['deb', 'rpm', 'tar.gz', 'appimage'],
+      systems: {
+        appimage: '其他发行版（AppImage）',
+        deb: 'Ubuntu / Debian',
+        rpm: 'Fedora / Rocky / AlmaLinux / openSUSE',
+        'tar.gz': '其他发行版',
+      },
+    },
   ],
   suffixes: {
     apk: '.apk',
@@ -121,6 +137,27 @@ export const formatLabels: Record<string, string> = {
 };
 
 export const label = (map: Record<string, string>, key: string) => map[key] ?? key;
+
+/** The system a Linux format installs on, from the catalogue ("Ubuntu / Debian"), or null. */
+export function systemOf(catalog: Catalog, platform: string, format: string): string | null {
+  return platformOf(catalog, platform)?.systems?.[format] ?? null;
+}
+
+/**
+ * How the console names a format: on Linux the system first, then the file type
+ * ("Ubuntu / Debian（.deb）"), so an administrator files each package under the systems it is for.
+ */
+export function formatName(catalog: Catalog, platform: string, format: string): string {
+  const system = systemOf(catalog, platform, format);
+  return system
+    ? `${system}（${catalog.suffixes[format] ?? format}）`
+    : label(formatLabels, format);
+}
+
+/** The console's word for the format field: Linux chooses a system, the others a format. */
+export function formatFieldName(catalog: Catalog, platform: string): string {
+  return platformOf(catalog, platform)?.systems ? '适用系统' : '格式';
+}
 
 const versionPattern = /^\d+\.\d+\.\d+([.-][0-9A-Za-z.-]+)?$/;
 const hex64 = /^[0-9a-f]{64}$/;
@@ -200,8 +237,12 @@ export function checkURL(catalog: Catalog, raw: string, format: string): string 
   } catch {
     // A malformed escape: compare the raw path, as the server would refuse to parse it anyway.
   }
-  if (!path.toLowerCase().endsWith(suffix))
-    return `下载地址的文件名须以 ${suffix} 结尾，与所选格式一致`;
+  if (!path.toLowerCase().endsWith(suffix)) {
+    const system = catalog.platforms.find((p) => p.systems?.[format])?.systems?.[format];
+    return system
+      ? `下载地址的文件名须以 ${suffix} 结尾，与所选系统（${system}）的安装包一致`
+      : `下载地址的文件名须以 ${suffix} 结尾，与所选格式一致`;
+  }
   return null;
 }
 
@@ -214,7 +255,8 @@ export function validateDownload(catalog: Catalog, input: DownloadInput): FieldE
   const p = platformOf(catalog, input.platform);
   if (!p) return bad('platform', '请选择平台');
   if (!p.archs.includes(input.arch)) return bad('arch', '请选择该平台支持的架构');
-  if (!p.formats.includes(input.format)) return bad('format', '请选择该平台支持的格式');
+  if (!p.formats.includes(input.format))
+    return bad('format', p.systems ? '请选择适用系统' : '请选择该平台支持的格式');
   const version = input.app_version.trim();
   if (version.length > 32 || !versionPattern.test(version))
     return bad('app_version', '版本号格式应为 1.2.3（可带 -beta.1 之类的后缀），最多 32 个字符');

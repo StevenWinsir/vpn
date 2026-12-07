@@ -5,6 +5,7 @@ Checks that download-entry.txt names exactly the console form's fields, refuses 
 malformed entry, that every packaging script writes it into its private folder and none still writes
 frontend/.env lines, and that release_scrub treats it as private-only.
 """
+import json
 import re
 import sys
 import tempfile
@@ -47,6 +48,17 @@ for broken, why in ((dict(apk, sha256=''), 'missing hash'), (dict(apk, sha256='A
         check(False, 'refuses a %s' % why)
     except ValueError:
         check(True, 'refuses a %s' % why)
+
+# Linux: filed by system, with the backend catalogue's names (the console shows the same words).
+linux = {'platform': 'linux', 'arch': 'x64', 'format': 'rpm', 'app_version': '1.0.0', 'file': 'AsterLink-1.0.0-linux-x64.rpm',
+         'sha256': 'ab' * 32, 'size_bytes': 7}
+text = download_entry.entry_text([linux])
+check('适用系统：Fedora / Rocky / AlmaLinux / openSUSE（.rpm）' in text and '格式：' not in text,
+      'a Linux block names the system the console lists, not a bare format')
+catalogue = json.loads((ROOT / 'backend' / 'internal' / 'api' / 'testdata' / 'client_downloads_catalog.json').read_text(encoding='utf-8'))
+systems = next(p['systems'] for p in catalogue['platforms'] if p['platform'] == 'linux')
+check(systems == download_entry.LINUX_SYSTEMS, 'the sheet\'s Linux systems equal the backend catalogue\'s')
+check(all(catalogue['suffixes'][f] == s for f, s in download_entry.LINUX_SUFFIXES.items()), 'the suffixes are the catalogue\'s')
 
 # Labels must be the console form's (frontend/src/components/console/console-downloads.tsx).
 form = (ROOT / 'frontend' / 'src' / 'components' / 'console' / 'console-downloads.tsx').read_text(encoding='utf-8')

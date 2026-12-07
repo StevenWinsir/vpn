@@ -50,6 +50,19 @@ type Options struct {
 	AdmitDelay time.Duration
 	// ReportInterval is the session's report interval in seconds (default 2).
 	ReportInterval int
+	// Account, when set, replaces the default plan, quota and lines (the website guide's demo
+	// transcript uses the desktop preview's names; see linuxcli's guide test).
+	Account *Account
+}
+
+// Account is the plan and the lines the server answers with.
+type Account struct {
+	// Email is the account's address (default Email).
+	Email                      string
+	PlanName                   string
+	RemainingBytes, TotalBytes int64
+	Expires                    time.Time
+	Nodes                      []apiclient.NodeChoice
 }
 
 // Release is one POST /connections/:id/release the server applied.
@@ -124,6 +137,12 @@ func New(opts Options) *Server {
 	s.nodes = []apiclient.NodeChoice{
 		{ID: NodeA, Name: "HK Dedicated", Region: "HK", LineType: "dedicated", RatePermille: 1000, Version: 1},
 		{ID: NodeB, Name: "JP Standard", Region: "JP", LineType: "direct", RatePermille: 500, Version: 1},
+	}
+	if a := opts.Account; a != nil {
+		expires := a.Expires
+		s.session.PlanName, s.session.RemainingBytes, s.session.TotalBytes = a.PlanName, a.RemainingBytes, a.TotalBytes
+		s.session.SubscriptionExpiresAt = &expires
+		s.nodes = a.Nodes
 	}
 	return s
 }
@@ -247,7 +266,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.state.DeviceIDs = append(s.state.DeviceIDs, in.DeviceID)
 	s.state.Platforms = append(s.state.Platforms, in.Platform)
 	s.state.AppVersions = append(s.state.AppVersions, in.AppVersion)
-	if in.Email != Email || in.Password != s.password {
+	want := Email
+	if a := s.opts.Account; a != nil && a.Email != "" {
+		want = a.Email
+	}
+	if in.Email != want || in.Password != s.password {
 		writeError(w, http.StatusUnauthorized, "invalid_credentials")
 		return
 	}

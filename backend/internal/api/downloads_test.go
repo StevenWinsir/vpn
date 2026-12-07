@@ -49,6 +49,23 @@ func TestClientDownloadCatalogSnapshot(t *testing.T) {
 	if !reflect.DeepEqual(want, got) {
 		t.Fatalf("testdata/client_downloads_catalog.json is stale:\n%s", encoded)
 	}
+	// Linux names the systems of each format; every format has one, and nothing else is named.
+	for _, p := range downloadCatalog {
+		if (p.Systems != nil) != (p.Platform == "linux") {
+			t.Fatalf("%s: systems %v", p.Platform, p.Systems)
+		}
+		if p.Systems == nil {
+			continue
+		}
+		for _, f := range p.Formats {
+			if strings.TrimSpace(p.Systems[f]) == "" {
+				t.Fatalf("linux format %s names no system", f)
+			}
+		}
+		if len(p.Systems) != len(p.Formats) || p.Formats[0] != "deb" || p.Formats[1] != "rpm" {
+			t.Fatalf("linux: formats %v, systems %v (the page lists Ubuntu / Debian first, then the rpm family)", p.Formats, p.Systems)
+		}
+	}
 	for _, p := range downloadCatalog {
 		for _, f := range p.Formats {
 			_, store := downloadStoreHosts[f]
@@ -90,6 +107,15 @@ func TestValidateClientDownload(t *testing.T) {
 	appimage := toInput(t, dlBody("linux", "x64", "appimage", "https://dl.example.com/AsterLink-x86_64.AppImage", nil))
 	if err := validateDownload(&appimage, true); err != nil {
 		t.Fatalf("suffix must be case-insensitive: %v", err)
+	}
+	// Linux messages name the system the administrator chose, not a bare format.
+	wrongFamily := toInput(t, dlBody("linux", "x64", "deb", "https://dl.example.com/AsterLink-1.0.0-linux-x64.rpm", nil))
+	if err := validateDownload(&wrongFamily, true); err == nil || !strings.Contains(err.Error(), "Ubuntu / Debian") {
+		t.Fatalf("an rpm filed under Ubuntu / Debian: %v", err)
+	}
+	unknownSystem := toInput(t, dlBody("linux", "x64", "exe", "https://dl.example.com/a.exe", nil))
+	if err := validateDownload(&unknownSystem, true); err == nil || !strings.Contains(err.Error(), "请选择适用系统") {
+		t.Fatalf("a Windows format under Linux: %v", err)
 	}
 	loopback := toInput(t, dlBody("windows", "x64", "exe", "http://127.0.0.1:9000/AsterLink-Setup.exe", nil))
 	if err := validateDownload(&loopback, false); err != nil {
