@@ -836,8 +836,10 @@ def run_package(args):
     sheet = (private / download_entry.NAME).read_text(encoding='utf-8') if (private / download_entry.NAME).exists() else ''
     sheet_ok = all(('SHA-256：%s' % packager.sha256(public / n)) in sheet and ('文件大小（字节）：%d' % (public / n).stat().st_size) in sheet
                    for n in names if (public / n).exists())
-    record('L5-02.download_entry', sheet_ok and sheet.count('平台：linux') == 6 and all(('格式：%s' % f) in sheet for f in packager.FORMATS),
-           'the console sheet has 6 linux blocks (x64/arm64 x deb/rpm/tar.gz) whose SHA-256 and size equal the files')
+    systems_ok = all(sheet.count('适用系统：%s' % download_entry.system_choice(f)) == 2 for f in packager.FORMATS) and '格式：' not in sheet
+    record('L5-02.download_entry', sheet_ok and systems_ok and sheet.count('平台：linux') == 6,
+           'the console sheet has 6 linux blocks (x64/arm64 x Ubuntu / Debian, the rpm family, other systems) filed by '
+           '"适用系统" as the console lists it, whose SHA-256 and size equal the files')
 
     # Each package, opened like the audit does: the same files in all three formats, the declared metadata.
     for arch in linux_native.ARCHES:

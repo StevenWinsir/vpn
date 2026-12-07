@@ -30,9 +30,11 @@
 | macOS | arm64、x64、universal | dmg、pkg |
 | Android | arm64-v8a、armeabi-v7a、x86_64、universal | apk |
 | iOS | arm64 | ipa（网页安装）、app_store、testflight |
-| Linux | x64、arm64 | appimage、deb、rpm、tar.gz |
+| Linux | x64、arm64 | 按**适用系统**选：deb = Ubuntu / Debian，rpm = Fedora / Rocky / AlmaLinux / openSUSE，tar.gz = 其他发行版，appimage = 其他发行版（AppImage，暂不打包） |
 
-地址规则（D7）：只接受 https；不能带账号密码或 `#`；文件名后缀必须与格式一致（大小写不敏感，可以带查询参数）；App Store 只能填 `apps.apple.com`，TestFlight 只能填 `testflight.apple.com`。最多 60 条。
+Linux 的“格式”就是它适用的发行版：后台表单和表格里这一栏叫“适用系统”，选项显示为“Ubuntu / Debian（.deb）”这样的系统名加后缀；同一架构下每种系统各一条（例如 x64 的 Ubuntu / Debian、Fedora / Rocky / AlmaLinux / openSUSE、其他发行版共三条），网站下载页按系统分组显示按钮。系统名称只在后端目录 `downloadCatalog` 的 `systems`（`backend/internal/api/downloads.go`）定义一次，随快照进入网站常量和打包录入单（`scripts/download_entry.py` 的 `LINUX_SYSTEMS`，`scripts/test-download-entry.py` 比对），数据库不另设字段。
+
+地址规则（D7）：只接受 https；不能带账号密码或 `#`；文件名后缀必须与格式一致（大小写不敏感，可以带查询参数；Linux 的错误提示写明“与所选系统的安装包一致”）；App Store 只能填 `apps.apple.com`，TestFlight 只能填 `testflight.apple.com`。最多 60 条。
 
 推荐架构（下载页上的实心按钮，D10）：Windows x64、macOS arm64、Android arm64-v8a、Linux x64。
 
@@ -59,7 +61,7 @@
 ## 5. 需要同步修改的文案
 
 - 使用教程里的设备说明仍写着“Windows 仅支持 x64”“暂不支持 Intel 芯片的 Mac”。**以后在后台上架 Windows arm64 或 Intel/通用版 Mac 时，必须同时修改 `frontend/src/lib/guides.ts` 中对应的“适用设备”文案**，否则教程与下载页矛盾。
-- 下载页的系统要求（Windows 10 2004 及以上、macOS 15 及以上、Android 8.0 及以上、iOS 17 及以上、使用 systemd 的 Linux：Ubuntu 22.04、Debian 12、Rocky / AlmaLinux 8、Fedora 及以上）是前端固定文案（D8），客户端最低系统版本变化时一起改 `frontend/src/components/download-view.tsx`。Linux 支持的发行版变化时还要同步改 `frontend/src/lib/downloads.ts` 的 `linuxSystems` 和教程 `guides.ts` 里 Linux 的“适用系统”。
+- 下载页的系统要求（Windows 10 2004 及以上、macOS 15 及以上、Android 8.0 及以上、iOS 17 及以上、使用 systemd 的 Linux：Ubuntu 22.04、Debian 12、Rocky / AlmaLinux 8、Fedora 及以上）是前端固定文案（D8），客户端最低系统版本变化时一起改 `frontend/src/components/download-view.tsx`。Linux 支持的发行版变化时还要同步改后端目录的 `systems`（见第 2 节）、`frontend/src/lib/downloads.ts` 的 `linuxSystemNotes` 和教程 `guides.ts` 里 Linux 的“适用系统”。
 - Linux 没有上架条目时和其他平台一样显示“Linux 版本暂未发布，请稍后再来。”；上架后自动显示按钮，网站不需要改。
 - Linux 卡片在按钮下方另有**服务器下载命令**（每个上架且带 SHA-256 的 `.deb`、`.rpm`、`.tar.gz` 各一条：`curl` 下载 → `sha256sum -c` 校验 → 安装，可一键复制），命令由条目自动生成（`downloads.ts` 的 `linuxCommands`），换版本后自动更新。命令里的站点地址取自浏览器当前打开的页面。不提供 `curl … | bash` 一行安装。
 - Linux 也有“安装、升级与卸载”说明卡片（桌面与服务器两种安装、升级、卸载与 rpm 卸载会清除数据的提示）和使用教程 `/guide/linux`。

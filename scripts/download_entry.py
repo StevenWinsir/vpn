@@ -23,6 +23,22 @@ FIELDS = (
     ('bundle_id', 'Bundle ID'),
 )
 REQUIRED = ('platform', 'arch', 'format', 'app_version', 'file', 'sha256', 'size_bytes')
+
+# Linux files are filed by the systems they install on: the form's field is "适用系统" and its choices
+# read "Ubuntu / Debian（.deb）" (the backend catalogue's systems, backend/internal/api/downloads.go;
+# scripts/test-download-entry.py keeps these equal to it).
+LINUX_SYSTEMS = {
+    'deb': 'Ubuntu / Debian',
+    'rpm': 'Fedora / Rocky / AlmaLinux / openSUSE',
+    'tar.gz': '其他发行版',
+    'appimage': '其他发行版（AppImage）',
+}
+LINUX_SUFFIXES = {'deb': '.deb', 'rpm': '.rpm', 'tar.gz': '.tar.gz', 'appimage': '.appimage'}
+
+
+def system_choice(format_):
+    """The console's choice for a Linux format, as the form lists it."""
+    return '%s（%s）' % (LINUX_SYSTEMS[format_], LINUX_SUFFIXES[format_])
 HEX64 = re.compile(r'^[0-9a-f]{64}$')
 
 HEADER = (
@@ -45,6 +61,10 @@ def entry_text(entries, note=''):
         lines = ['[%d]' % n]
         for key, label in FIELDS:
             value = entry.get(key)
+            if key == 'format' and entry.get('platform') == 'linux':
+                if value not in LINUX_SYSTEMS:
+                    raise ValueError('download entry %d: %s is not a Linux package format' % (n, value))
+                label, value = '适用系统', system_choice(value)
             if value not in (None, ''):
                 lines.append('%s：%s' % (label, value))
         blocks.append('\n'.join(lines))

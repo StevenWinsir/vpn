@@ -445,14 +445,54 @@ test('the Linux guide shows its commands as code and the desktop and server halv
     'asterlink connect',
     'asterlink login --remember',
     'asterlink autoconnect on',
-    'sudo usermod -aG asterlink 用户名',
     'asterlink diagnose',
   ])
     expect(codes, command).toContain(command);
+  // The terminals: each command typed on its own line after a drawn "$" (never copied), with its own
+  // copy button; what the terminal prints sits under it.
+  const terminals = platform(page).getByTestId('guide-terminal');
+  expect(await terminals.count()).toBeGreaterThanOrEqual(15);
+  const typed = await platform(page).getByTestId('guide-terminal-command').allTextContents();
+  for (const command of [
+    'cat /etc/os-release',
+    'uname -m',
+    'sudo apt install ./AsterLink-*.deb',
+    'sudo dnf install ./AsterLink-*.rpm',
+    'sudo zypper install --allow-unsigned-rpm ./AsterLink-*.rpm',
+    'sudo ./install.sh',
+    'systemctl status asterlinkd',
+    'sudo usermod -aG asterlink $USER',
+    'asterlink login',
+    'asterlink nodes',
+    'asterlink use 1',
+    'asterlink status',
+    'asterlink login --remember',
+  ])
+    expect(typed, command).toContain(command);
+  for (const command of typed) expect(command).not.toMatch(/^\$/);
+  const login = platform(page)
+    .locator('.guide-step', { has: page.getByRole('heading', { name: '服务器：命令行登录' }) })
+    .getByTestId('guide-terminal');
+  await expect(login.getByRole('button', { name: '复制命令 asterlink login' })).toBeVisible();
+  await expect(login).toContainText('登录成功：demo@example.com');
+  await expect(login.locator('[data-kind="output"]').first()).toHaveText('邮箱: demo@example.com');
   // No mark of the text format shows raw on the page.
   const text = await platform(page).innerText();
   expect(text).not.toMatch(/`|\*\*|\]\(/);
   expect(text).not.toMatch(/VPN|Mihomo|Clash|内核/i);
   await expect(page.getByRole('heading', { name: '服务器：SSH、防火墙与 Docker' })).toBeVisible();
   await shot(page, 'guide-linux-commands');
+  // On a phone the terminals wrap their long lines instead of widening the page.
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.reload();
+  await expect(terminals.first()).toBeVisible();
+  const overflow = await page.evaluate(() => ({
+    page: document.documentElement.scrollWidth - window.innerWidth,
+    terminals: [...document.querySelectorAll('[data-testid="guide-terminal"]')].map(
+      (t) => t.scrollWidth - t.clientWidth,
+    ),
+  }));
+  expect(overflow.page).toBeLessThanOrEqual(0);
+  for (const extra of overflow.terminals) expect(extra).toBeLessThanOrEqual(0);
+  await shot(page, 'guide-linux-terminal-phone');
 });

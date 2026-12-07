@@ -9,6 +9,7 @@ import {
   knownVariant,
   label,
   platformOf,
+  systemOf,
 } from './download-catalog.ts';
 
 export type PlatformId = 'windows' | 'macos' | 'android' | 'ios' | 'linux';
@@ -176,9 +177,29 @@ export type DownloadButton = {
   version: string | null;
 };
 
+/** Linux: the published files of one family of distributions under its own heading. */
+export type SystemGroup = {
+  format: string;
+  /** The catalogue's name for the systems ("Ubuntu / Debian"). */
+  system: string;
+  /** Which releases, and what kind of file it is. */
+  note: string;
+  buttons: DownloadButton[];
+};
+
+/** What each Linux package is, under its heading (the versions the package matrix covers). */
+export const linuxSystemNotes: Record<string, string> = {
+  deb: 'Ubuntu 22.04 及以上、Debian 12 及以上 · deb 安装包',
+  rpm: 'Fedora、Rocky Linux 与 AlmaLinux 8 及以上、openSUSE Leap 16 · rpm 安装包',
+  'tar.gz': '其他使用 systemd 的发行版 · 压缩包，解压后运行安装脚本',
+  appimage: '其他发行版 · AppImage',
+};
+
 export type PlatformView = {
   platform: PlatformId;
   buttons: DownloadButton[];
+  /** Linux: the buttons again, grouped by the systems they are for; empty elsewhere. */
+  groups: SystemGroup[];
   /** One version for the whole card when every file has the same one. */
   badge: string | null;
   files: { key: string; title: string; sha256: string }[];
@@ -193,23 +214,32 @@ export function platformView(entries: PublicDownload[], platform: PlatformId): P
   const same = versions.size <= 1;
   const archs = new Set(own.map((e) => e.arch));
   const recommended = own.find((e) => e.arch === recommendedArch[platform]) ?? null;
-  const filed = own.filter((e) => e.sha256);
+  const button = (e: PublicDownload, solid: boolean, text: string): DownloadButton => ({
+    key: `${e.arch}/${e.format}`,
+    href: e.format === 'ipa' ? iosManifestPath : downloadPath(e),
+    ios: e.format === 'ipa',
+    label: text,
+    solid,
+    version: same ? null : e.version,
+  });
+  const groups = systemGroups(own, (e, solid) => button(e, solid, linuxButtonLabel(e)));
+  // Linux lists its files family by family, the way the headings show them.
+  const ordered = groups.length
+    ? groups.flatMap((g) => own.filter((e) => e.format === g.format))
+    : own;
+  const filed = ordered.filter((e) => e.sha256);
   return {
     platform,
     badge: same && own.length > 0 ? own[0].version : null,
-    buttons: own.map((e) => ({
-      key: `${e.arch}/${e.format}`,
-      href: e.format === 'ipa' ? iosManifestPath : downloadPath(e),
-      ios: e.format === 'ipa',
-      label: buttonLabel(e, archs.size > 1),
-      solid: e === recommended,
-      version: same ? null : e.version,
-    })),
+    buttons: groups.length
+      ? groups.flatMap((g) => g.buttons)
+      : own.map((e) => button(e, e === recommended, buttonLabel(e, archs.size > 1))),
+    groups,
     files: filed.map((e) => ({
       key: `${e.arch}/${e.format}`,
       title:
         filed.length > 1
-          ? `SHA-256（${label(archLabels, e.arch)} · ${label(formatLabels, e.format)}）`
+          ? `SHA-256（${variantTitle(e)}）`
           : e.format === 'ipa'
             ? 'SHA-256（IPA 文件，下载后可核对文件完整性）'
             : 'SHA-256（下载后可核对文件完整性）',
@@ -223,14 +253,50 @@ export function platformView(entries: PublicDownload[], platform: PlatformId): P
   };
 }
 
+/** "Ubuntu / Debian · x64" on Linux, "x64 · 安装程序 .exe" elsewhere. */
+function variantTitle(e: { platform: string; arch: string; format: string }): string {
+  const system = systemOf(downloadCatalog, e.platform, e.format);
+  return system
+    ? `${system} · ${label(archLabels, e.arch)}`
+    : `${label(archLabels, e.arch)} · ${label(formatLabels, e.format)}`;
+}
+
+/** A Linux button under its system's heading names only the device: "下载 x64 版（51.8 MB）". */
+export function linuxButtonLabel(e: PublicDownload): string {
+  const parts = [`下载 ${deviceNotes.linux[e.arch] ?? e.arch} 版`];
+  return e.sizeBytes ? `${parts[0]}（${megabytes(e.sizeBytes)}）` : parts[0];
+}
+
+/**
+ * Linux files grouped by the systems they install on, in the catalogue's order (Ubuntu / Debian,
+ * then the rpm family, then the rest); within a group the recommended architecture is filled.
+ * Platforms without systems have no groups.
+ */
+export function systemGroups(
+  own: PublicDownload[],
+  make: (e: PublicDownload, solid: boolean) => DownloadButton,
+): SystemGroup[] {
+  const platform = own[0]?.platform;
+  const catalogue = platform ? platformOf(downloadCatalog, platform) : undefined;
+  if (!catalogue?.systems) return [];
+  return catalogue.formats
+    .map((format) => {
+      const files = own.filter((e) => e.format === format);
+      const best = files.find((e) => e.arch === recommendedArch[e.platform]) ?? files[0];
+      return {
+        format,
+        system: catalogue.systems![format],
+        note: linuxSystemNotes[format] ?? '',
+        buttons: files.map((e) => make(e, e === best)),
+      };
+    })
+    .filter((g) => g.buttons.length > 0);
+}
+
 /** One published Linux file as commands a server user copies (handoff_linux.md 9.4). */
 export type LinuxCommand = { key: string; title: string; file: string; lines: string[] };
 
-const linuxSystems: Record<string, string> = {
-  deb: 'Ubuntu、Debian',
-  rpm: 'Rocky、AlmaLinux、Fedora',
-  'tar.gz': '其他使用 systemd 的发行版',
-};
+const commandFormats = ['deb', 'rpm', 'tar.gz'];
 
 /**
  * Download, check and install commands for every published Linux file. The address is this site's
@@ -241,7 +307,8 @@ const linuxSystems: Record<string, string> = {
  */
 export function linuxCommands(entries: PublicDownload[], origin: string): LinuxCommand[] {
   return entries
-    .filter((e) => e.platform === 'linux' && e.sha256 && e.format in linuxSystems)
+    .filter((e) => e.platform === 'linux' && e.sha256 && commandFormats.includes(e.format))
+    .sort((a, b) => commandFormats.indexOf(a.format) - commandFormats.indexOf(b.format))
     .map((e) => {
       const file = `AsterLink-${e.version}-linux-${e.arch}.${e.format}`;
       const install =
@@ -252,7 +319,7 @@ export function linuxCommands(entries: PublicDownload[], origin: string): LinuxC
             : [`tar -xzf ${file}`, `sudo ./${file.slice(0, -'.tar.gz'.length)}/install.sh`];
       return {
         key: `${e.arch}/${e.format}`,
-        title: `${label(archLabels, e.arch)} · ${label(formatLabels, e.format)}（${linuxSystems[e.format]}）`,
+        title: variantTitle(e),
         file,
         lines: [
           `curl -fL -o ${file} '${origin}${downloadPath(e)}'`,

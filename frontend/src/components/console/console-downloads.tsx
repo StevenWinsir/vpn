@@ -22,8 +22,10 @@ import { api, APIError } from '@/lib/api';
 import { megabytes } from '@/lib/downloads';
 import {
   archLabels,
+  downloadCatalog,
   firstFree,
-  formatLabels,
+  formatFieldName,
+  formatName,
   isStoreFormat,
   label,
   parseSize,
@@ -48,8 +50,10 @@ type Dialog =
   | { kind: 'delete'; row: ClientDownload }
   | null;
 
+// Linux rows name their system ("Ubuntu / Debian（.deb）"); the website's copy of the catalogue
+// equals the server's (download-catalog.test.mjs), so a toast or a dialog needs no list loaded.
 const variantName = (row: { platform: string; arch: string; format: string }) =>
-  `${label(platformLabels, row.platform)} · ${label(archLabels, row.arch)} · ${label(formatLabels, row.format)}`;
+  `${label(platformLabels, row.platform)} · ${label(archLabels, row.arch)} · ${formatName(downloadCatalog, row.platform, row.format)}`;
 
 export function ConsoleDownloads() {
   const [nonce, setNonce] = useState(0);
@@ -111,7 +115,11 @@ export function ConsoleDownloads() {
                     size="xs"
                     onClick={() => setDialog({ kind: 'edit', platform, id: null })}
                     disabled={full || rows.length >= data.catalog.limit}
-                    title={full ? '该平台的架构与格式组合已全部添加' : undefined}
+                    title={
+                      full
+                        ? `该平台的架构与${formatFieldName(data.catalog, platform)}组合已全部添加`
+                        : undefined
+                    }
                     aria-label={`添加 ${name}`}
                   >
                     添加
@@ -132,7 +140,7 @@ export function ConsoleDownloads() {
                       <Table.Thead>
                         <Table.Tr>
                           <Table.Th>架构</Table.Th>
-                          <Table.Th>格式</Table.Th>
+                          <Table.Th>{formatFieldName(data.catalog, platform)}</Table.Th>
                           <Table.Th>版本</Table.Th>
                           <Table.Th>大小</Table.Th>
                           <Table.Th>SHA-256</Table.Th>
@@ -149,7 +157,9 @@ export function ConsoleDownloads() {
                             data-variant={`${row.platform}/${row.arch}/${row.format}`}
                           >
                             <Table.Td>{label(archLabels, row.arch)}</Table.Td>
-                            <Table.Td>{label(formatLabels, row.format)}</Table.Td>
+                            <Table.Td>
+                              {formatName(data.catalog, row.platform, row.format)}
+                            </Table.Td>
                             <Table.Td>
                               <Text size="sm" ff="monospace">
                                 {row.app_version}
@@ -393,13 +403,14 @@ function Editor({
             error={fieldError('arch')}
           />
           <Select
-            label="格式"
+            label={formatFieldName(catalog, platform)}
+            description={entry?.systems ? '每种系统一个安装包，照抄打包时生成的录入单' : undefined}
             allowDeselect={false}
             data={(entry?.formats ?? []).map((f) => ({
               value: f,
               label: taken.has(`${arch}|${f}`)
-                ? `${label(formatLabels, f)}（已添加）`
-                : label(formatLabels, f),
+                ? `${formatName(catalog, platform, f)}（已添加）`
+                : formatName(catalog, platform, f),
               disabled: taken.has(`${arch}|${f}`),
             }))}
             value={format}
@@ -423,7 +434,9 @@ function Editor({
           placeholder={
             store
               ? `https://${catalog.store_hosts[format]}/…`
-              : `https://…/AsterLink-1.2.3${catalog.suffixes[format] ?? ''}`
+              : entry?.systems
+                ? `https://…/AsterLink-1.2.3-linux-${arch}${catalog.suffixes[format] ?? ''}`
+                : `https://…/AsterLink-1.2.3${catalog.suffixes[format] ?? ''}`
           }
           description={
             store

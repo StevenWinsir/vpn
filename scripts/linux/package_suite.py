@@ -287,7 +287,9 @@ class Manager:
         if self.family == 'deb':
             return self._run(['apt-get', 'install', '-y', '-q', '--no-install-recommends', str(path)])
         if self.family == 'zypper':
-            return self._run(['zypper', '-n', '-q', 'install', '--no-recommends', str(path)])
+            # --allow-unsigned-rpm is the website's openSUSE command (the release rpm is unsigned until U-82); using it here
+            # proves this zypper knows the option, and it changes nothing for the signed test package.
+            return self._run(['zypper', '-n', '-q', 'install', '--allow-unsigned-rpm', '--no-recommends', str(path)])
         return self._run(['dnf', '-y', '-q', 'install', '--setopt=install_weak_deps=False', str(path)])
 
     def install_recommended(self, path):
@@ -295,7 +297,7 @@ class Manager:
         if self.family == 'deb':
             return self._run(['apt-get', 'install', '-y', '-q', str(path)], timeout=1800)
         if self.family == 'zypper':
-            return self._run(['zypper', '-n', '-q', 'install', str(path)], timeout=1800)
+            return self._run(['zypper', '-n', '-q', 'install', '--allow-unsigned-rpm', str(path)], timeout=1800)
         # Cache only: the image build downloaded the recommendations (no mirror is reachable from the test topology).
         return self._run(['dnf', '-y', '-q', '-C', 'install', '--setopt=install_weak_deps=True', str(path)], timeout=1800)
 

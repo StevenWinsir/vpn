@@ -27,8 +27,9 @@
 每个平台一个对象：`id`、`name`、`icon`、`device`（适用设备一行字）、`downloadKey`（`android` / `ios` 对应下载页的发布配置，桌面端为 `null`）、`sections`、`faq`。
 
 - **章节** `Section`：`id`（页面锚点，同一平台内唯一，不得叫 `faq` 或 `help`）、`title`、`steps`、可选 `note`（`tip` 提示或 `warn` 注意）。每个平台必须按顺序包含 `requiredSections` 里的全部章节：`device`、`download`、`authorize`、`login`、`lines`、`connect`、`usage`、`background`、`upgrade`；允许在其间插入平台自己的章节（Linux 在 `background` 与 `upgrade` 之间有两个“服务器：”章节）。
-- **步骤** `Step`：`title`、`body`（纯文本）、可选 `download: true`（“下载”步骤，每个平台恰好一个；页面按下载是否可用显示“前往下载”或“安装包请联系客服获取”）、可选 `shot` 与 `highlights`。步骤序号由顺序决定，不手写。
+- **步骤** `Step`：`title`、`body`（纯文本）、可选 `download: true`（“下载”步骤，每个平台恰好一个；页面按下载是否可用显示“前往下载”或“安装包请联系客服获取”）、可选 `shot` 与 `highlights`、可选 `terminal`（只有 Linux 用，见下）。步骤序号由顺序决定，不手写。
 - **正文写法**：`**加粗**`；`` `命令` ``（终端里要输入的命令，页面上显示为等宽代码；只有 Linux 教程使用，命令必须是客户端实有的子命令，不得出现 `curl … | sh` 一类管道安装）；站内链接 `[文字](/路径)`，路径只能是 `guideLinkPaths` 白名单（`/register`、`/plans`、`/download`、`/dashboard`、`/tickets`、`/forgot-password`、`/guide` 和五个平台页）；正文里的 ①②③ 指向同号的截图编号框。正文不得出现网址、邮箱。
+- **终端窗口** `terminal`：字符串数组，页面画成一个深色终端窗口。`$ 命令` 是要输入的命令（页面画出 `$` 提示符，每条命令有自己的复制按钮，只复制命令本身）；`# 说明` 是写给读者的一行注释；`…` 表示省略；其余行是终端显示的内容。`asterlink` 命令下面的每一行必须是命令行真实打印的内容：`native/core/internal/linuxcli/guide_test.go` 用真实的命令行和后台服务、截图同款演示账号跑一遍教程里的命令，写出 `native/core/internal/linuxcli/testdata/guide-transcript.txt`；`npm run test:guide` 逐行比对（日期、流量数值和版本号只是示例，比对时视为占位）。命令行的提示改了以后先运行 `cd native/core && go test ./internal/linuxcli -run TestGuideTranscript -update-guide` 重写记录，再按 `test:guide` 指出的行改教程。压缩包安装脚本的输出与 `apps/linux/packaging/tar/install.sh` 比对，`systemctl status` 的标题与服务文件的 `Description` 比对。终端里显示的输出不进入 `guideTexts`（演示邮箱只允许出现在输出里）。
 - **截图键** `shot`：形如 `ios/vpn-setup`，必须在 `guide-images.ts` 里；只能引用本平台的图。
 - **高亮** `highlights`：`{ n, rect: [左, 上, 宽, 高], shape?: 'circle', badge?: 'end' }`，坐标是占图片宽高的百分比（0–100，不得越界），`n` 必须从 1 起按 1、2、3 连续编号，并且和正文里的 ①②③ 一一对应；没有截图的步骤不能有高亮。
 - **常见问题** `faq`：`{ q, a }`；各平台共用的问题在 `commonFaq`，页面显示时与平台自己的合并。
